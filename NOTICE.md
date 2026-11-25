@@ -1,4 +1,4 @@
-# DATA BRAG — Credits, provenance and distribution status
+# DataBrag — Credits, provenance and distribution status
 
 Original concept, architecture and project direction: Matteo Belgiovine / BeerBelgio.
 

@@ -1,17 +1,17 @@
-# DATA BRAG
+# DataBrag
 
 **Because every [bit] of data counts.**
 
-An independent engine for collecting, preserving and verifying activity data.
+An independent engine for collecting, preserving and verifying activity data worth showing off.
 
 **0.4.0 · CANDIDATE**
 
-Experimental candidate. A source-neutral persistent observation journal with GitHub REST adapters. No application-specific policies, renderer, real configuration, stored credentials, or customer data are included. No automated updates, network jobs, or telemetry. The project name is DATA BRAG; distribution terms remain pending.
+Experimental candidate. A source-neutral persistent observation journal with GitHub REST adapters. No application-specific policies, renderer, real configuration, stored credentials, or customer data are included. No automated updates, network jobs, or telemetry. The project name is DataBrag; distribution terms remain pending.
 
 ## Purpose
-Development activity is worth showing off. DATA BRAG makes that activity traceable without requiring disclosure of confidential source contents, credentials or unnecessary personal information. Activity counts, event types and dates can be shared deliberately; pseudonymization is optional, not a universal requirement. No public export is authorized by default.
+Development activity is worth showing off. DataBrag makes that activity traceable without requiring disclosure of confidential source contents, credentials or unnecessary personal information. Activity counts, event types and dates can be shared deliberately; pseudonymization is optional, not a universal requirement. No public export is authorized by default.
 
-The software must not become the exclusive owner of the history it collects. Portable, documented exports are a design goal. The Development Chronicle export and restore prototypes are not integrated into 0.4.0. DATA BRAG preserves observations and evidence; consumers decide how to interpret and present them.
+The software must not become the exclusive owner of the history it collects. Portable, documented exports are a design goal. The Development Chronicle export and restore prototypes are not integrated into 0.4.0. DataBrag preserves observations and evidence; consumers decide how to interpret and present them.
 
 See [ROADMAP.md](ROADMAP.md) for development gates and [NOTICE.md](NOTICE.md) for credits and distribution status.
 
