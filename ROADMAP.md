@@ -1,6 +1,6 @@
 # DataBrag — Roadmap
 
-0.4.0 CANDIDATE. Private development; no release or production migration approved.
+0.5.0 CANDIDATE. Private development; no release or production migration approved.
 
 ## Current baseline
 
@@ -10,7 +10,7 @@
 
 ## Next development gates
 
-1. Development Chronicle: review and integrate the minimized export prototype with explicit scope and optional pseudonymization. Activity dates, types and counts are legitimate sharing candidates; sensitive details must be excluded from minimized outputs. No implicit publication.
+1. Development Chronicle: minimized export implemented and tested offline in 0.5.0; explicit scope, optional pseudonymization, coverage and manifest integrity. No implicit publication. See [CHRONICLE.md](CHRONICLE.md).
 2. Private Chronicle: review and integrate logical export and restore into a new archive. Verify equivalence, integrity, recovery, bounded resource use and persistent restore before claiming production portability. Preserve the prior working version; never overwrite an existing archive implicitly.
 3. Consumer interface: versioned, documented export, coverage and provenance; source-independent data contract. No consumer-specific metrics or visual interpretation in the engine.
 4. Real acquisition: separately approved read-only live test and measured benchmark, with explicit permissions, budget and fail-closed behavior. Offline equivalence does not demonstrate production equivalence.
