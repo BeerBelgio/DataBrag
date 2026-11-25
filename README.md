@@ -19,7 +19,7 @@ See [ROADMAP.md](ROADMAP.md) for development gates and [NOTICE.md](NOTICE.md) fo
 Python 3.11+ proposed (tested on 3.13.5); Python standard library only. The local Git regression requires `git` (tested 2.47.3). Run from an extracted directory:
 
 ```sh
-python3 -B -m unittest -v test_memory test_adapters test_integrity test_chronicle test_private_archive test_consumer
+python3 -B -m unittest -v test_memory test_adapters test_integrity test_chronicle test_private_archive test_consumer test_pilot
 python3 -B demo.py
 ```
 
@@ -31,6 +31,8 @@ No Node or remote service is required. No live connection is made by these comma
 - `details.py`: optional commit detail (bounded file list), PR detail (bounded commits/files), release-tag peel. These are observations, not authenticated actor/acceptance/publication proofs. No inference of eligibility. Signature fields are API assertions; cryptographic verification and historical event authenticity are separate work. Arbitrary comments, user lookups, immutable document manifests, and original publication proofs are not covered.
 - `transport.py`: explicit allowlist, GET-only to the fixed HTTPS host, no proxy discovery, automatic redirects, retries, caching, or environment token lookup. Explicit API version and request budget. `live=True` requires a caller-supplied token provider; **live transport has not been tested**. Do not enable without a separate review of permissions and budget. A 403/404/429 or redirect stops the session; missing resources are never inferred deleted from such errors. The caller must independently verify a renamed locator against repository ID before configuring a new session. Timeout is socket-level, not a strict whole-session wall deadline. The adapter rejects 304 (no cache implemented). A quota floor is checked on each response; the first request is necessarily made before inspecting those headers. Response receipts retain hashes, not full raw bodies.
 - `memory.py`: low-level experimental core and test helpers; use `Journal` for the evidence/coverage interface. `git_source.py`: local Git-only reachability diagnostic, not interchangeable with REST GitHub identity observations. `fixture.py`, `mock_source.py`, `test_*.py`, `demo.py`: fictional fixtures and offline tests.
+
+- `pilot.py`: optional first-pilot harness with explicit live approval, quota preflight, request budget and full/delta comparison. Offline verification only; see [REAL-ACQUISITION.md](REAL-ACQUISITION.md). Low-level `Rest` is not the approved pilot path.
 
 ## Private runtime data
 Do not use actual data in this source tree, fixture files, examples, or logs. Create a private state directory outside any source checkout, with owner-only permissions (POSIX 0700; database 0600); pass that directory's DB path and explicit source root to `Journal`. The file guard is designed for cooperative local use, not hostile concurrent filesystem modification. SQLite is unencrypted; protect the directory, backups, WAL/SHM, exports and process memory. The engine intentionally preserves source messages and selected account/evidence fields: these can be sensitive even without credentials. Store tokens in an external approved provider; do not log headers or exception bodies. The raw `Memory` API does not enforce the `Journal` file guard. No implicit migration of previous database versions. No claim of protection from a malicious caller or full data-loss prevention. No remote upload or third-party analytics.
