@@ -1,6 +1,19 @@
-# Data Acquisition Engine — 0.4.0
+# DataBrag
 
-Experimental candidate. A source-neutral persistent observation journal with GitHub REST adapters. No application-specific policies, renderer, real configuration, stored credentials, or customer data are included. No automated updates, network jobs, or telemetry. Working name and distribution terms are not finalized.
+**Because every [bit] of data counts.**
+
+An independent engine for collecting, preserving and verifying activity data worth showing off.
+
+**0.4.0 · CANDIDATE**
+
+Experimental candidate. A source-neutral persistent observation journal with GitHub REST adapters. No application-specific policies, renderer, real configuration, stored credentials, or customer data are included. No automated updates, network jobs, or telemetry. The project name is DataBrag; distribution terms remain pending.
+
+## Purpose
+Development activity is worth showing off. DataBrag makes that activity traceable without requiring disclosure of confidential source contents, credentials or unnecessary personal information. Activity counts, event types and dates can be shared deliberately; pseudonymization is optional, not a universal requirement. No public export is authorized by default.
+
+The software must not become the exclusive owner of the history it collects. Portable, documented exports are a design goal. The Development Chronicle export and restore prototypes are not integrated into 0.4.0. DataBrag preserves observations and evidence; consumers decide how to interpret and present them.
+
+See [ROADMAP.md](ROADMAP.md) for development gates and [NOTICE.md](NOTICE.md) for credits and distribution status.
 
 ## Quick verification (offline)
 Python 3.11+ proposed (tested on 3.13.5); Python standard library only. The local Git regression requires `git` (tested 2.47.3). Run from an extracted directory:
@@ -23,4 +36,4 @@ No Node or remote service is required. No live connection is made by these comma
 Do not use actual data in this source tree, fixture files, examples, or logs. Create a private state directory outside any source checkout, with owner-only permissions (POSIX 0700; database 0600); pass that directory's DB path and explicit source root to `Journal`. The file guard is designed for cooperative local use, not hostile concurrent filesystem modification. SQLite is unencrypted; protect the directory, backups, WAL/SHM, exports and process memory. The engine intentionally preserves source messages and selected account/evidence fields: these can be sensitive even without credentials. Store tokens in an external approved provider; do not log headers or exception bodies. The raw `Memory` API does not enforce the `Journal` file guard. No implicit migration of previous database versions. No claim of protection from a malicious caller or full data-loss prevention. No remote upload or third-party analytics.
 
 ## Known limitations
-Polling cannot reconstruct unseen events between polls or guarantee snapshot isolation; duplicate/coverage checks cannot prove missing pages when the provider omits totals or links. Late PR records beyond overlap may require manual full reconciliation. Old account associations need explicit refresh; same-head acquisition alone does not refresh them. Coverage records explicitly label this uncertainty. Historical Git objects, current reachability and resource deletion are distinct. A source response hash is integrity metadata, not a signed receipt; the original wire payload is not persisted. Current tag resolution is not original publication proof. No distributed concurrency, production migration, live network, or cross-platform portability certification. Name/license/public distribution are pending owner review; see NOTICE.md.
+Polling cannot reconstruct unseen events between polls or guarantee snapshot isolation; duplicate/coverage checks cannot prove missing pages when the provider omits totals or links. Late PR records beyond overlap may require manual full reconciliation. Old account associations need explicit refresh; same-head acquisition alone does not refresh them. Coverage records explicitly label this uncertainty. Historical Git objects, current reachability and resource deletion are distinct. A source response hash is integrity metadata, not a signed receipt; the original wire payload is not persisted. Current tag resolution is not original publication proof. No distributed concurrency, production migration, live network, or cross-platform portability certification. License and public distribution are pending owner review; see NOTICE.md.
