@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+*.sqlite*
+*.db*
+*.pem
+*.key
+*.log
+*.zip
+state/
+data/
+exports/
+receipts/
+config.local.*
+.DS_Store
