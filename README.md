@@ -4,14 +4,14 @@
 
 An independent engine for collecting, preserving and verifying activity data worth showing off.
 
-**0.5.0 · CANDIDATE**
+**0.6.0 · CANDIDATE**
 
 Experimental candidate. A source-neutral persistent observation journal with GitHub REST adapters. No application-specific policies, renderer, real configuration, stored credentials, or customer data are included. No automated updates, network jobs, or telemetry. The project name is DataBrag; distribution terms remain pending.
 
 ## Purpose
 Development activity is worth showing off. DataBrag makes that activity traceable without requiring disclosure of confidential source contents, credentials or unnecessary personal information. Activity counts, event types and dates can be shared deliberately; pseudonymization is optional, not a universal requirement. No public export is authorized by default.
 
-The software must not become the exclusive owner of the history it collects. Portable, documented exports are a design goal. The minimized Development Chronicle export is available offline; private archive export and restore remain experimental and are not integrated. See [CHRONICLE.md](CHRONICLE.md). DataBrag preserves observations and evidence; consumers decide how to interpret and present them.
+The software must not become the exclusive owner of the history it collects. Portable, documented exports are a design goal. The minimized Development Chronicle export and private logical archive with persistent restore are available offline. See [CHRONICLE.md](CHRONICLE.md) and [PRIVATE-ARCHIVE.md](PRIVATE-ARCHIVE.md). DataBrag preserves observations and evidence; consumers decide how to interpret and present them. The standalone `consumer.py` reader validates minimized snapshots without access to the database; see [CONSUMER.md](CONSUMER.md).
 
 See [ROADMAP.md](ROADMAP.md) for development gates and [NOTICE.md](NOTICE.md) for credits and distribution status.
 
@@ -19,7 +19,7 @@ See [ROADMAP.md](ROADMAP.md) for development gates and [NOTICE.md](NOTICE.md) fo
 Python 3.11+ proposed (tested on 3.13.5); Python standard library only. The local Git regression requires `git` (tested 2.47.3). Run from an extracted directory:
 
 ```sh
-python3 -B -m unittest -v test_memory test_adapters test_integrity test_chronicle
+python3 -B -m unittest -v test_memory test_adapters test_integrity test_chronicle test_private_archive test_consumer
 python3 -B demo.py
 ```
 
