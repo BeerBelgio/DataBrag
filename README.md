@@ -1,12 +1,16 @@
-# DataBrag
-
-**Because every [bit] of data counts.**
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/databrag-wordmark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/databrag-wordmark-light.svg">
+    <img alt="DataBrag — Because every [bit] of data counts." src="./assets/databrag-wordmark-light.svg" width="720">
+  </picture>
+</h1>
 
 An independent engine for collecting, preserving and verifying activity data worth showing off.
 
 **0.7.0 · CANDIDATE**
 
-Experimental candidate. A source-neutral persistent observation journal with GitHub REST adapters. No application-specific policies, renderer, real configuration, stored credentials, or customer data are included. No automated updates, network jobs, or telemetry. The project name is DataBrag; distribution terms remain pending.
+Experimental candidate. A source-neutral persistent observation journal with GitHub REST adapters. No application-specific policies, renderer, real configuration, stored credentials, or customer data are included. No automated updates, network jobs, or telemetry. The project name is DataBrag; distribution terms remain pending. See [wordmark provenance](assets/README.md).
 
 ## Purpose
 Development activity is worth showing off. DataBrag makes that activity traceable without requiring disclosure of confidential source contents, credentials or unnecessary personal information. Activity counts, event types and dates can be shared deliberately; pseudonymization is optional, not a universal requirement. No public export is authorized by default.
@@ -16,7 +20,9 @@ The software must not become the exclusive owner of the history it collects. Por
 See [ROADMAP.md](ROADMAP.md) for development gates and [NOTICE.md](NOTICE.md) for credits and distribution status.
 
 ## Quick verification (offline)
-Python 3.11+ proposed (0.7.0 tested offline on Linux 3.13.5; pre-bump DB-EVID-001 candidate tested on macOS 3.12.14); Python standard library only. The local Git regression requires `git` (tested 2.47.3). Run from an extracted directory:
+199/199 tests passed in both environments on the exact engine tree merged in [PR #6](https://github.com/BeerBelgio/DataBrag/pull/6). No live acquisition or production certification.
+
+Python 3.11+ proposed; 0.7.0 tested offline on Linux (Python 3.13.5) and macOS M5 (Python 3.12.14). Python standard library only. The local Git regression requires `git` (tested 2.47.3 and Apple Git 2.50.1). Run from an extracted directory:
 
 ```sh
 python3 -B -m unittest -v test_memory test_adapters test_integrity test_chronicle test_private_archive test_consumer test_pilot test_db_evid
