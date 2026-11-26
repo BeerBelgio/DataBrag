@@ -8,6 +8,26 @@ def receipt_facts(receipts):
     # Timings and quota are measurement metadata, not evidence identity.
     return [{k:r[k] for k in ('request_sha256','status','bytes','sha256')} for r in receipts]
 
+REMOVAL_RECEIPT_CHANNEL = 'removal_receipt/v1'
+# These are local correlation decisions, never authentication or occurrence IDs.
+REMOVAL_CORRELATIONS = {
+    'CALLER_ASSERTION_ONLY': {'ORDER_BOUND_SATISFIED'},
+    'REVIEW_REQUIRED': {'INCARNATION_UNPROVEN','SOURCE_TIME_MISSING','ORDER_UNPROVEN'},
+    'NO_PRIOR_OBSERVATION': {'RESOURCE_NOT_OBSERVED'},
+}
+
+def validate_removal_input(repo,kind,record,until):
+    validate_scope(repo,kind); instant(until)
+    require(type(record)==dict and set(record)=={'id','delivery_id','source_at','evidence'},'invalid removal receipt input')
+    validate_resource(kind,record['id'])
+    require(kind!='repository' or record['id']==repo,'repository scope mismatch')
+    require(type(record['delivery_id'])==str and bool(record['delivery_id'].strip()),'invalid delivery ID')
+    ev=record['evidence']
+    require(type(ev)==dict and type(ev.get('ref'))==str and bool(ev['ref'].strip()) and ev.get('verified') is True,'invalid explicit evidence')
+    if record['source_at'] is not None: require(instant(record['source_at'])<=instant(until),'future removal')
+    try: digest(record)
+    except (TypeError,ValueError,OverflowError,RecursionError) as exc: raise Blocked('invalid removal JSON') from exc
+
 class Journal(Memory):
     def __init__(self,path,*,source_root=None,overlap=300):
         require(type(overlap)==int and 0<=overlap<=86400,'invalid overlap')
@@ -47,6 +67,7 @@ class Journal(Memory):
     def coverage(self,repo,kind):return [json.loads(r[0]) for r in self.db.execute('SELECT record FROM coverage WHERE repo=? AND kind=? ORDER BY revision',(repo,kind))]
     def evidence(self,repo,kind,rid,channel):return [dict(r) for r in self.db.execute('SELECT * FROM evidence_log WHERE repo=? AND kind=? AND rid=? AND channel=? ORDER BY seq',(repo,kind,rid,channel))]
     def append_evidence(self,repo,kind,rid,channel,at,record):
+        require(channel!=REMOVAL_RECEIPT_CHANNEL,'reserved removal receipt channel')
         require(self.db.in_transaction,'evidence requires transaction');validate_scope(repo,kind);instant(at);validate_resource(kind,rid);fp=digest(record)
         old=self.evidence(repo,kind,rid,channel)
         if old:
@@ -54,6 +75,56 @@ class Journal(Memory):
             require(at!=old[-1]['observed_at'] or fp==old[-1]['fingerprint'],'same-time evidence conflict')
             if fp==old[-1]['fingerprint']:return
         self.db.execute('INSERT INTO evidence_log(repo,kind,rid,channel,observed_at,fingerprint,record) VALUES(?,?,?,?,?,?,?)',(repo,kind,rid,channel,at,fp,canonical(record)))
+    def removal_receipts(self,repo,kind,rid):
+        """Private accepted receipts for this scope/resource, in ingest order.
+
+        Legacy deliveries may lack a receipt. This is not a complete event log.
+        The returned rows retain the observed time and the receipt fingerprint;
+        `record` is canonical JSON and includes the original input.
+        """
+        validate_scope(repo,kind); validate_resource(kind,rid)
+        return self.evidence(repo,kind,rid,REMOVAL_RECEIPT_CHANNEL)
+    def _validate_explicit_removal(self,repo,kind,record,until):
+        validate_removal_input(repo,kind,record,until)
+    def _independent_absence(self,repo,kind,rid,until,old,complete):
+        # A complete verified listing can independently establish an absence
+        # observation, not a deletion or the time/identity of a deletion.
+        if complete and old and old['state']=='PRESENT':
+            return self._remove(repo,kind,rid,until,None,{'ref':'verified-complete-enumeration','verified':True},explicit=False)
+        return None
+    def _replay_explicit_removal(self,repo,kind,record,until,old,complete):
+        # A replay cannot create another proof receipt or a removal transition.
+        # It also must not mask an independently observed complete absence.
+        self._independent_absence(repo,kind,record['id'],until,old,complete)
+    def _apply_explicit_removal(self,repo,kind,record,until,old,complete):
+        require(self.db.in_transaction,'receipt requires transaction')
+        rid=record['id']; source_at=record['source_at']
+        proof_seq=None; absence_seq=None
+        if old is None:
+            correlation='NO_PRIOR_OBSERVATION'; reason='RESOURCE_NOT_OBSERVED'
+        elif kind=='branch' and self.db.execute(
+                "SELECT 1 FROM observations WHERE repo=? AND kind=? AND rid=? AND action='REAPPEARED' LIMIT 1",
+                (repo,kind,rid)).fetchone():
+            # No provider contract for explicit incarnation identity exists yet.
+            correlation='REVIEW_REQUIRED'; reason='INCARNATION_UNPROVEN'
+        elif source_at is None:
+            correlation='REVIEW_REQUIRED'; reason='SOURCE_TIME_MISSING'
+        elif instant(source_at)<=instant(old['last_seen']) or (old['source_at'] and instant(source_at)<=instant(old['source_at'])):
+            # Equal seconds cannot order two facts. Use a conservative known
+            # observation bound, not a guessed event time from listing data.
+            correlation='REVIEW_REQUIRED'; reason='ORDER_UNPROVEN'
+        else:
+            correlation='CALLER_ASSERTION_ONLY'; reason='ORDER_BOUND_SATISFIED'
+        if correlation=='REVIEW_REQUIRED':
+            absence_seq=self._independent_absence(repo,kind,rid,until,old,complete)
+        else:
+            proof_seq=super()._apply_explicit_removal(repo,kind,record,until,old,complete)
+        receipt={'input':record,'input_sha256':digest(record),'correlation':correlation,'reason':reason,
+                 'proof_observation_seq':proof_seq,'absence_observation_seq':absence_seq}
+        # Uniqueness is the existing transactional (repo,kind,delivery_id)
+        # guard in Memory.apply, not a timestamp or a proof occurrence ID.
+        self.db.execute('INSERT INTO evidence_log(repo,kind,rid,channel,observed_at,fingerprint,record) VALUES(?,?,?,?,?,?,?)',
+                        (repo,kind,rid,REMOVAL_RECEIPT_CHANNEL,until,digest(receipt),canonical(receipt)))
     def apply_observed(self,repo,kind,batch,coverage,*,fault=False):
         with self.tx():
             cp=self.apply(repo,kind,**batch)
