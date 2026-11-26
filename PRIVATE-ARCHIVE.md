@@ -28,7 +28,7 @@ The logical format and SQLite schema remain 0.2 and eight tables respectively. T
 - 64 MiB NDJSON, 200,000 total rows, 16 KiB manifest; validation and restore still use memory, not a hard process-memory limit. No streaming or automatic backup schedule.
 - Exact current journal schema; experimental format 0.1 is not accepted. No general cross-version migration or restoration of arbitrary SQLite databases. No original wire bodies that were never collected, no proof of source authenticity, no claim of exhaustive history.
 - Private archive may contain source messages, account and evidence fields. Never publish it. SQLite and archive are unencrypted; credentials should never be placed in journal payloads. No automatic secret scrubbing of this full-fidelity archive.
-- Cooperative POSIX filesystem only; no hostile concurrent filesystem changes, power-loss guarantee or Windows portability claim. The pre-bump DB-EVID-001 candidate passed macOS offline; exact 0.7.0 native gate and live acquisition remain pending.
+- Cooperative POSIX filesystem only; no hostile concurrent filesystem changes, power-loss guarantee or Windows portability claim. The exact 0.7.0 candidate passed its offline suite on Linux and macOS M5, including persistent restore and legacy archive compatibility. Live acquisition remains untested.
 
 ## Offline verification
 
