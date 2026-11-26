@@ -5,12 +5,13 @@ Caller must supply the independently trusted manifest digest on restore.
 import hashlib, json, os, shutil, stat
 from pathlib import Path
 from contextlib import closing
-from evidence import Journal
+from evidence import Journal, REMOVAL_RECEIPT_CHANNEL, REMOVAL_CORRELATIONS, validate_removal_input
 from memory import require, digest, validate_scope, validate_resource, instant
 
 TABLES = ('checkpoints','resources','observations','deliveries','approvals','corrections','coverage','evidence_log')
 SCHEMA = 'private-journal-archive/0.2'
-ENGINE = '0.6.0'
+ENGINE = '0.7.0'
+READ_ENGINES = ('0.6.0', ENGINE)
 MAX_ROWS = 200_000
 LIMIT = 64 * 1024 * 1024
 
@@ -33,6 +34,37 @@ def expected_schema():
     j=Journal(':memory:')
     try:return schema(j.db)
     finally:j.close()
+
+def validate_removal_receipt(db,row,record,obs,scopes,seen,linked):
+    # Logical schema 0.2 is unchanged; receipts add semantics to a private
+    # channel. Older deliveries without receipts remain valid and incomplete.
+    require(type(record)==dict and set(record)=={'input','input_sha256','correlation','reason','proof_observation_seq','absence_observation_seq'},'invalid receipt fields')
+    require(row['record']==enc(record).decode('utf-8'),'noncanonical receipt')
+    repo,kind,rid,at=row['repo'],row['kind'],row['rid'],row['observed_at']
+    original=record['input']; validate_removal_input(repo,kind,original,at)
+    require(original['id']==rid,'receipt resource mismatch')
+    require(instant(at)<=instant(scopes[(repo,kind)][1]),'receipt beyond checkpoint')
+    require(record['input_sha256']==digest(original),'receipt input digest mismatch')
+    key=(repo,kind,original['delivery_id']); require(key not in seen,'duplicate receipt delivery'); seen.add(key)
+    delivery=db.execute('SELECT fingerprint FROM deliveries WHERE repo=? AND kind=? AND eid=?',key).fetchone()
+    require(delivery is not None and delivery[0]==record['input_sha256'],'receipt delivery mismatch')
+    c=record['correlation']; reason=record['reason']
+    require(type(c)==str and c in REMOVAL_CORRELATIONS and type(reason)==str and reason in REMOVAL_CORRELATIONS[c],'invalid correlation outcome')
+    proof=record['proof_observation_seq']; absence=record['absence_observation_seq']
+    require(c!='REVIEW_REQUIRED' or proof is None,'ambiguous receipt cannot link a proof transition')
+    require(c=='REVIEW_REQUIRED' or absence is None,'unexpected independent absence link')
+    require(c!='NO_PRIOR_OBSERVATION' or proof is not None,'missing unknown-resource observation')
+    for seq in (proof,absence):
+        if seq is None: continue
+        require(type(seq)==int and seq in obs and seq not in linked,'invalid receipt observation link'); linked.add(seq)
+        target=obs[seq]
+        require((target['repo'],target['kind'],target['rid'],target['observed_at'])==(repo,kind,rid,at),'receipt observation scope/time mismatch')
+        if seq==proof:
+            action='REMOVAL_WITHOUT_PRIOR_OBSERVATION' if c=='NO_PRIOR_OBSERVATION' else ('REVIEW_REQUIRED' if kind in {'repository','release'} else 'UNREACHABLE' if kind=='commit' else 'REMOVED')
+            require(target['action']==action and target['source_at']==original['source_at'] and json.loads(target['evidence'])==original['evidence'],'receipt proof observation mismatch')
+        else:
+            action='UNREACHABLE' if kind=='commit' else 'REVIEW_REQUIRED'
+            require(target['action']==action and target['source_at'] is None and json.loads(target['evidence'])=={'ref':'verified-complete-enumeration','verified':True},'receipt absence observation mismatch')
 
 def validate(db):
     require(schema(db)==expected_schema(),'unsupported journal schema')
@@ -62,8 +94,10 @@ def validate(db):
         require(r['observation_seq'] in obs and r['fingerprint']==digest(obs[r['observation_seq']]),'approval fingerprint mismatch')
     for r in db.execute('SELECT * FROM corrections'):
         require(r['observation_seq'] in obs,'correction target missing');instant(r['recorded_at'])
+    seen=set(); linked=set()
     for r in db.execute('SELECT * FROM evidence_log'):
-        require(r['fingerprint']==digest(json.loads(r['record'])),'evidence fingerprint mismatch');instant(r['observed_at'])
+        record=json.loads(r['record']); require(r['fingerprint']==digest(record),'evidence fingerprint mismatch');instant(r['observed_at'])
+        if r['channel']==REMOVAL_RECEIPT_CHANNEL:validate_removal_receipt(db,r,record,obs,scopes,seen,linked)
 
 def export_private(journal, *, confirm_private=False):
     require(confirm_private is True,'explicit private export required')
@@ -83,12 +117,19 @@ def export_private(journal, *, confirm_private=False):
     except BaseException:
         db.execute('ROLLBACK');raise
 
+def _expected_reexport(data, manifest):
+    # Only the writer-version marker changes on legacy import. All logical
+    # rows and other manifest fields must still match exactly.
+    m=decode(manifest[:-1])
+    m['engine_version']=ENGINE
+    return data,enc(m)+b'\n'
+
 def restore_private(data,manifest,*,trusted_manifest_sha256):
     require(type(data)==bytes and type(manifest)==bytes and len(data)<=LIMIT and len(manifest)<=16384,'archive size/type limit')
     require(isinstance(trusted_manifest_sha256,str) and sha(manifest)==trusted_manifest_sha256,'untrusted manifest')
     require(manifest.endswith(b'\n'),'invalid manifest framing');m=decode(manifest[:-1])
     require(type(m)==dict and set(m)=={'schema','visibility','engine_version','schema_sha256','counts','data_sha256','data_bytes','overlap','limitations'},'invalid manifest fields')
-    require(m['schema']==SCHEMA and m['visibility']=='PRIVATE' and m['engine_version']==ENGINE,'unsupported archive')
+    require(m['schema']==SCHEMA and m['visibility']=='PRIVATE' and m['engine_version'] in READ_ENGINES,'unsupported archive')
     require(m['schema_sha256']==sha(enc(expected_schema())),'unsupported schema')
     require(m['data_sha256']==sha(data) and m['data_bytes']==len(data),'archive checksum/length mismatch')
     require(type(m['counts'])==dict and set(m['counts'])==set(TABLES) and all(type(n)==int and n>=0 for n in m['counts'].values()),'invalid counts')
@@ -113,7 +154,7 @@ def restore_private(data,manifest,*,trusted_manifest_sha256):
                 db.execute('INSERT INTO '+t+'(rowid,'+','.join(c[1] for c in cols)+') VALUES('+','.join('?' for _ in row)+')',row)
                 counts[t]+=1;require(counts[t]<=m['counts'][t],'excess archive rows')
             require(counts==m['counts'],'archive row count mismatch');validate(db)
-        require(export_private(j,confirm_private=True)==(data,manifest),'archive roundtrip differs')
+        require(export_private(j,confirm_private=True)==_expected_reexport(data,manifest),'archive roundtrip differs')
         return j
     except BaseException:
         j.close();raise
@@ -142,10 +183,10 @@ def restore_to_directory(data, manifest, *, trusted_manifest_sha256, destination
             stage=dest/'.restore-incomplete.sqlite'; final=dest/'journal.sqlite'
             with closing(Journal(stage,source_root=root,overlap=restored.overlap)) as target:
                 restored.db.backup(target.db)
-                require(export_private(target,confirm_private=True)==(data,manifest),'disk copy differs')
+                require(export_private(target,confirm_private=True)==_expected_reexport(data,manifest),'disk copy differs')
                 require(target.db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]==0,'checkpoint busy')
             with closing(Journal(stage,source_root=root,overlap=restored.overlap)) as reopened:
-                require(export_private(reopened,confirm_private=True)==(data,manifest),'reopened archive differs')
+                require(export_private(reopened,confirm_private=True)==_expected_reexport(data,manifest),'reopened archive differs')
             require(not any(Path(str(stage)+suffix).exists() for suffix in ('-wal','-shm','-journal')),'unexpected SQLite sidecars')
             fd=os.open(dest/'restore-manifest.json',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
             with os.fdopen(fd,'wb') as stream:stream.write(manifest)

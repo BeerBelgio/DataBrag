@@ -110,6 +110,7 @@ class Memory:
             require(isinstance(r['delivery_id'],str) and r['delivery_id'],'missing stable delivery ID')
             if r['source_at'] is not None: require(instant(r['source_at'])<=instant(until),'future removal')
             require(isinstance(r['evidence'],dict) and r['evidence'].get('ref') and r['evidence'].get('verified') is True,'unverified removal')
+            self._validate_explicit_removal(repo,kind,r,until)
         with self.tx():
             cp=self.checkpoint(repo,kind)
             require(cp['revision']==expected,'stale checkpoint; reacquire')
@@ -143,19 +144,28 @@ class Memory:
             for r in removals:
                 rid=r['id'];eid=r['delivery_id'];finger=digest(r)
                 prev=self.db.execute('SELECT fingerprint FROM deliveries WHERE repo=? AND kind=? AND eid=?',(repo,kind,eid)).fetchone()
-                if prev:
-                    require(prev[0]==finger,'delivery fingerprint conflict');continue
                 old=current.get(rid)
-                if old:
-                    last=old['source_at']
-                    if last and r['source_at'] and instant(r['source_at'])<instant(last): raise Blocked('stale removal; reconcile')
-                self._remove(repo,kind,rid,until,r['source_at'],r['evidence'],explicit=True)
+                if prev:
+                    require(prev[0]==finger,'delivery fingerprint conflict')
+                    self._replay_explicit_removal(repo,kind,r,until,old,complete)
+                    continue
+                self._apply_explicit_removal(repo,kind,r,until,old,complete)
                 self.db.execute('INSERT INTO deliveries VALUES(?,?,?,?)',(repo,kind,eid,finger))
             if fault=='before_checkpoint': raise Blocked('injected interruption')
             self.db.execute('INSERT INTO checkpoints VALUES(?,?,?,?,?) ON CONFLICT(repo,kind) DO UPDATE SET revision=excluded.revision,cutoff=excluded.cutoff,anchor=excluded.anchor',
                 (repo,kind,expected+1,until,anchor))
             if fault=='after_checkpoint': raise Blocked('injected interruption')
         return self.checkpoint(repo,kind)
+    def _validate_explicit_removal(self,repo,kind,record,until):
+        # Low-level Memory retains its original experimental contract.
+        pass
+    def _replay_explicit_removal(self,repo,kind,record,until,old,complete):
+        pass
+    def _apply_explicit_removal(self,repo,kind,record,until,old,complete):
+        if old:
+            last=old['source_at']
+            if last and record['source_at'] and instant(record['source_at'])<instant(last): raise Blocked('stale removal; reconcile')
+        return self._remove(repo,kind,record['id'],until,record['source_at'],record['evidence'],explicit=True)
     def _remove(self,repo,kind,rid,at,source_at,evidence,explicit):
         old=self.db.execute('SELECT * FROM resources WHERE repo=? AND kind=? AND rid=?',(repo,kind,rid)).fetchone()
         # A removal of an unobserved object does not invent its creation or credit.
@@ -166,10 +176,11 @@ class Memory:
         action=state if old else 'REMOVAL_WITHOUT_PRIOR_OBSERVATION'
         if old and old['state']==state:return # a second delivery is evidence, not another lifecycle transition
         payload=json.loads(old['payload']) if old else {}
-        self._record(repo,kind,rid,action,at,source_at,payload,evidence)
+        seq=self._record(repo,kind,rid,action,at,source_at,payload,evidence)
         if old:
             version=max([x for x in (old['source_at'],source_at) if x],default=None)
             self.db.execute('UPDATE resources SET state=?,last_seen=?,source_at=? WHERE repo=? AND kind=? AND rid=?',(state,at,version,repo,kind,rid))
+        return seq
     def approve(self,seq,decision_id,decision):
         # Generic fixture sentinel for existing approved decision retention; not an attribution policy.
         with self.tx():
