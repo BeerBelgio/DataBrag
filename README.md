@@ -8,7 +8,7 @@
 
 An independent engine for collecting, preserving and verifying activity data worth showing off.
 
-**0.7.0 · CANDIDATE**
+**0.7.1 · CANDIDATE**
 
 Experimental candidate. A source-neutral persistent observation journal with GitHub REST adapters. No application-specific policies, renderer, real configuration, stored credentials, or customer data are included. No automated updates, network jobs, or telemetry. The project name is DataBrag; distribution terms remain pending. See [wordmark provenance](assets/README.md).
 
@@ -20,12 +20,12 @@ The software must not become the exclusive owner of the history it collects. Por
 See [ROADMAP.md](ROADMAP.md) for development gates and [NOTICE.md](NOTICE.md) for credits and distribution status.
 
 ## Quick verification (offline)
-199/199 tests passed in both environments on the exact engine tree merged in [PR #6](https://github.com/BeerBelgio/DataBrag/pull/6). No live acquisition or production certification.
+Historical 0.7.0 evidence: 199/199 on the tested Linux and M5 reference runtimes. The pre-version DB-QUOTA-001 + SQLite compatibility candidate passed 228/228 on Linux and both tested M5 runtimes. Versioned 0.7.1 has a separate offline acceptance gate (230 tests); results belong to the exact sealed tree. No live acquisition or production certification.
 
-Python 3.11+ proposed; 0.7.0 tested offline on Linux (Python 3.13.5) and macOS M5 (Python 3.12.14). Python standard library only. The local Git regression requires `git` (tested 2.47.3 and Apple Git 2.50.1). Run from an extracted directory:
+Python standard-library runtime; tested pre-version candidate combinations: Linux Python 3.13.5 / SQLite 3.46.1, macOS M5 Python 3.9.6 / SQLite 3.51.0 and Python 3.12.14 / SQLite 3.53.1. No blanket Python 3.9+ or Intel compatibility claim. Python standard library only. The local Git regression requires `git` (tested 2.47.3 and Apple Git 2.50.1). Run from an extracted directory:
 
 ```sh
-python3 -B -m unittest -v test_memory test_adapters test_integrity test_chronicle test_private_archive test_consumer test_pilot test_db_evid
+python3 -B -m unittest discover -v
 python3 -B demo.py
 ```
 
@@ -42,7 +42,7 @@ No Node or remote service is required. No live connection is made by these comma
 - `pilot.py`: optional first-pilot harness with explicit live approval, quota preflight, request budget and full/delta comparison. Offline verification only; see [REAL-ACQUISITION.md](REAL-ACQUISITION.md). Low-level `Rest` is not the approved pilot path.
 
 ## Private runtime data
-Do not use actual data in this source tree, fixture files, examples, or logs. Create a private state directory outside any source checkout, with owner-only permissions (POSIX 0700; database 0600); pass that directory's DB path and explicit source root to `Journal`. The file guard is designed for cooperative local use, not hostile concurrent filesystem modification. SQLite is unencrypted; protect the directory, backups, WAL/SHM, exports and process memory. The engine intentionally preserves source messages and selected account/evidence fields: these can be sensitive even without credentials. Store tokens in an external approved provider; do not log headers or exception bodies. The raw `Memory` API does not enforce the `Journal` file guard. No implicit migration of previous database versions. Restore trusted 0.6.0 logical archives to a fresh destination; new exports identify engine 0.7.0. Do not open new state with the old writer. No claim of protection from a malicious caller or full data-loss prevention. No remote upload or third-party analytics.
+Do not use actual data in this source tree, fixture files, examples, or logs. Create a private state directory outside any source checkout, with owner-only permissions (POSIX 0700; database 0600); pass that directory's DB path and explicit source root to `Journal`. The file guard is designed for cooperative local use, not hostile concurrent filesystem modification. SQLite is unencrypted; protect the directory, backups, WAL/SHM, exports and process memory. The engine intentionally preserves source messages and selected account/evidence fields: these can be sensitive even without credentials. Store tokens in an external approved provider; do not log headers or exception bodies. The raw `Memory` API does not enforce the `Journal` file guard. No implicit migration of previous database versions. Restore trusted 0.6.0 or 0.7.0 logical archives to a fresh destination; new exports identify engine 0.7.1. Restore stages a standalone DELETE-mode SQLite file, and normal Journal use enables WAL. Do not open new state with the old writer. No claim of protection from a malicious caller or full data-loss prevention. No remote upload or third-party analytics.
 
 ## Known limitations
 Polling cannot reconstruct unseen events between polls or guarantee snapshot isolation; duplicate/coverage checks cannot prove missing pages when the provider omits totals or links. Late PR records beyond overlap may require manual full reconciliation. Old account associations need explicit refresh; same-head acquisition alone does not refresh them. Coverage records explicitly label this uncertainty. Historical Git objects, current reachability and resource deletion are distinct. A source response hash is integrity metadata, not a signed receipt; the original wire payload is not persisted. Current tag resolution is not original publication proof. No distributed concurrency, production migration, live network, or cross-platform portability certification. Synthetic removal evidence is not authenticated source evidence; branch incarnation cannot be inferred from a name, SHA or timestamp. License and public distribution are pending owner review; see NOTICE.md.

@@ -1,6 +1,8 @@
 # DataBrag — Roadmap
 
-0.7.0 CANDIDATE. Private development; no release or production migration approved.
+0.7.1 CANDIDATE. Private development; no release or production migration approved.
+
+- DB-QUOTA-001: conservative quota reconciliation, offline accepted (222/222 reference M5). SQLite restore compatibility: both M5 runtime gates passed 228/228 on the pre-version candidate. Version assignment has a separate 230-test gate. B03 and public visibility remain separately authorized.
 
 ## Current baseline
 
