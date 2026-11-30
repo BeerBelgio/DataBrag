@@ -1,0 +1,12 @@
+{
+  "local": {
+    "data_sha256": "a7e620ebf05e3a7fd7c8e6edfb15f4d1e31fe3f61fa70a5d8abbe7fcbae8a462",
+    "manifest_sha256": "85597d68e5ff7bb457c9f5175c39af46024d8ee15fc9e38d6de2f5c5b1fdee2f",
+    "record_count": 22
+  },
+  "pseudonymous": {
+    "data_sha256": "9ccee11aad687caaf2332af2471e27ffb33e8c660c16c3d700567aafb288e063",
+    "manifest_sha256": "4e5007f3c9ec5ac3352f970238c4a0eba6d17cbad618b753cd30f5387e2a73f5",
+    "record_count": 22
+  }
+}

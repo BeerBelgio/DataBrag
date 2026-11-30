@@ -148,7 +148,7 @@ class Evidence(unittest.TestCase):
     def test_21_legacy_archive_no_backfill(self):
         p=Path(__file__).parent/'legacy';d=(p/'body.ndjson').read_bytes();m=(p/'manifest.json').read_bytes();trusted=(p/'receipt.txt').read_text().strip()
         with closing(restore_private(d,m,trusted_manifest_sha256=trusted)) as j:
-            self.assertEqual(archived(j),(d,canonical(dict(json.loads(m),engine_version='0.7.1')).encode()+b'\n'));self.assertEqual(receipts(j,'release',P),[]);self.assertEqual(len(j.snapshot()['deliveries']),1)
+            self.assertEqual(archived(j),(d,canonical(dict(json.loads(m),engine_version='0.8.0')).encode()+b'\n'));self.assertEqual(receipts(j,'release',P),[]);self.assertEqual(len(j.snapshot()['deliveries']),1)
             apply(j,'release',T3,removals=[proof(P)]);self.assertEqual(receipts(j,'release',P),[]);self.assertEqual(len(j.snapshot()['deliveries']),1)
             apply(j,'release',T4,removals=[proof(P,'delivery-2',T4)]);self.assertEqual(len(receipts(j,'release',P)),1);self.assertEqual(len(j.snapshot()['deliveries']),2)
 
@@ -158,18 +158,18 @@ class Evidence(unittest.TestCase):
             path=restore_to_directory(d,m,trusted_manifest_sha256=trusted,destination=Path(parent)/'restored',source_root=Path(__file__).resolve().parent)
             self.assertEqual((path.parent/'restore-manifest.json').read_bytes(),m)
             with closing(Journal(path,source_root=Path(__file__).resolve().parent)) as j:
-                self.assertEqual(archived(j),(d,canonical(dict(json.loads(m),engine_version='0.7.1')).encode()+b'\n'))
+                self.assertEqual(archived(j),(d,canonical(dict(json.loads(m),engine_version='0.8.0')).encode()+b'\n'))
                 self.assertEqual(receipts(j,'release',P),[])
                 apply(j,'release',T3,removals=[proof(P,'new-delivery',T3)])
                 self.assertEqual(len(receipts(j,'release',P)),1)
     def test_23_unknown_engine_refused(self):
         self.removed();d,m=archived(self.j)
-        for version in ('0.5.0','0.8.0','9.9.9',None,True,[]):
+        for version in ('0.5.0','0.9.0','9.9.9',None,True,[]):
             with self.subTest(version=version):
                 bad=canonical(dict(json.loads(m),engine_version=version)).encode()+b'\n'
                 with self.assertRaises(ValueError):restored(d,bad)
     def test_24_new_writer_marker_and_roundtrip(self):
-        self.removed();d,m=archived(self.j);self.assertEqual(json.loads(m)['engine_version'],'0.7.1')
+        self.removed();d,m=archived(self.j);self.assertEqual(json.loads(m)['engine_version'],'0.8.0')
         with closing(restored(d,m)) as j:self.assertEqual(archived(j),(d,m))
 
 if __name__=='__main__':unittest.main(verbosity=2)

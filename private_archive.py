@@ -11,8 +11,8 @@ from memory import require, digest, validate_scope, validate_resource, instant
 
 TABLES = ('checkpoints','resources','observations','deliveries','approvals','corrections','coverage','evidence_log')
 SCHEMA = 'private-journal-archive/0.2'
-ENGINE = '0.7.1'
-READ_ENGINES = ('0.6.0', '0.7.0', ENGINE)
+ENGINE = '0.8.0'
+READ_ENGINES = ('0.6.0', '0.7.0', '0.7.1', ENGINE)
 MAX_ROWS = 200_000
 LIMIT = 64 * 1024 * 1024
 
