@@ -1,6 +1,6 @@
 # Real Acquisition — first bounded pilot
 
-**0.7.1 CANDIDATE · B03-LIVE-02, B04-A-LIVE-01, B04-B-LIVE-01 and B05 completed · further live execution and T1 promotion NOT_AUTHORIZED.**
+**Historical evidence on 0.7.1 CANDIDATE · B03-LIVE-02, B04-A-LIVE-01, B04-B-LIVE-01, B05 and B05-CONSUMER-01 completed · further live execution and T1 promotion NOT_AUTHORIZED.**
 
 `pilot.py` is an optional validation harness, not an automatic collector, a CLI or a migration. It is tested with fictional responses. The core transport and journal are unchanged. Use only `PilotRest` for this first live pilot; the low-level `Rest` remains available but is not the approved pilot path.
 
@@ -68,7 +68,15 @@ The candidate T1 digest matched the sealed DELTA database; its parent digest mat
 
 The external B05-PREP-01 native Intel gate passed 10/10 offline tests on Python 3.9.6 / SQLite 3.43.2. After explicit local approval, the real-data test returned PORTABILITY_PASS, B05_EXIT=0 and CHECKOUT_AFTER_PASS. T1 was exported using the private logical archive interface and restored to a fresh independent local destination. The re-export and semantic comparison agreed, with all six checkpoints and the same 41 present entities. The source and restored SQLite SHA-256 also matched in this run; binary equality is an observed additional result, not a portability contract across SQLite versions or hosts. The archive size reported was 92,855 bytes. Four negative controls (existing destination, tampered data, tampered manifest and incorrect trust digest) were rejected. The report confirmed source preservation, zero network requests and promotion_authorized=false.
 
-Evidence: owner-operated local aggregate reports and terminal transcripts. The private databases, archives, digests and raw logs are not published here and were not remotely inspected. This is same-host logical portability evidence, not cross-machine migration, power-loss recovery, general backup certification or production readiness. Real minimized consumer export/validation, B04/B05 native M5, nonempty release/run scopes, private-repository acquisition and B06 production-collector equivalence remain pending. No new engine version, T1 promotion, further live attempt or public data export is authorized.
+Evidence: owner-operated local aggregate reports and terminal transcripts. The private databases, archives, digests and raw logs are not published here and were not remotely inspected. This is same-host logical portability evidence, not cross-machine migration, power-loss recovery, general backup certification or production readiness. At the B05 checkpoint, real minimized consumer export/validation was pending; see below. B04/B05 native M5, nonempty release/run scopes, private-repository acquisition and B06 production-collector equivalence remain pending. No new engine version, T1 promotion, further live attempt or public data export is authorized.
+
+## B05-CONSUMER-01 — 2026-11-30
+
+Same pinned 0.7.1 technical source and Intel runtime as B04-A/B. The external kit passed 31/31 native offline regressions (10 B05, 14 original consumer, 7 integrated), with all exit codes zero and checkout integrity preserved. Following separate local approval, the real-data gate returned CONSUMER_PASS and CONSUMER_EXIT=0. The independent consumer accepted `chronicle-projection/0.2` in pseudonymous mode; the original T1 and B05 restored source produced identical projections. The consumer process received the snapshot, not the database path, and reported no engine import. This is process separation, not OS-level filesystem isolation.
+
+42 observations across six scopes: repository 1, commits 27, PRs 11, branches 3, releases 0, runs 0. Each scope had two revisions and two coverage windows; no corrections. The source had 41 present entities. Observations must not be interpreted as unique source events or eligible contributions. Projection size 19,068 bytes. The five negative controls (body, extra field, manifest, trust digest, unsupported schema) were rejected; the previous valid view and sources were preserved. Zero network requests, no persistent identity key, no promotion or publication. Pseudonymization is not anonymity; the temporary key is not a stable cross-session identity policy.
+
+Evidence is from the owner's aggregate report and terminal transcript, not remote inspection of private data. No actual DES/DiGEST integration or B06 equivalence is demonstrated. 0.8.0 staging tests use fictional fixtures, not the private archives or frozen 0.7.1 live kits.
 
 ## B03 method
 
