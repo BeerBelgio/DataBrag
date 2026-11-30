@@ -1,6 +1,6 @@
 # Real Acquisition — first bounded pilot
 
-**0.7.1 CANDIDATE · B03-LIVE-02 and B04-A-LIVE-01 completed · further live execution NOT_AUTHORIZED.**
+**0.7.1 CANDIDATE · B03-LIVE-02, B04-A-LIVE-01, B04-B-LIVE-01 and B05 completed · further live execution and T1 promotion NOT_AUTHORIZED.**
 
 `pilot.py` is an optional validation harness, not an automatic collector, a CLI or a migration. It is tested with fictional responses. The core transport and journal are unchanged. Use only `PilotRest` for this first live pilot; the low-level `Rest` remains available but is not the approved pilot path.
 
@@ -47,7 +47,28 @@ A subsequent local read-only verification returned `BASELINE_READONLY_PASS` with
 
 B04-B-PREP-01 passed 26/26 native offline regressions. A first interactive canary was blocked for an undetermined reason; a subsequent manual and paste diagnostic passed with fictional input. B04-B-KIT-LIVE-01 passed 42/42 native Intel offline tests (15 persistence, 11 boundary, 16 supervisor), with all three exit codes zero and checkout integrity preserved. The external supervisor tests use simulated network responses. Its future separately authorized live comparison uses the unchanged sealed T0, independent DELTA/FULL copies and a common later cutoff, with independent supervisor validation. Only equivalence with observed changes may yield a candidate T1; never promote automatically. A documentation update is genuine project activity, not a synthetic event manufactured for a test.
 
-Evidence is from owner-operated aggregate reports and terminal transcripts. The private live database has not been independently inspected outside the owner's machine. B04-B real changed-state comparison, separate B05 real-data portability, nonempty real release/run scopes, private-repository acquisition, B04 native M5 compatibility, and production collector equivalence remain unverified. Further live execution is NOT_AUTHORIZED.
+Evidence is from owner-operated aggregate reports and terminal transcripts. The private live database has not been independently inspected outside the owner's machine. At the B04-A checkpoint, B04-B real changed-state comparison and separate B05 real-data portability were still pending; see the subsequent bounded evidence below. Nonempty real release/run scopes, private-repository acquisition, B04 native M5 compatibility and production collector equivalence remain unverified. Further live execution is NOT_AUTHORIZED.
+
+## B04-B persistent changed-state comparison — 2026-11-30
+
+Same pinned technical source and Intel runtime as B04-A. The separate owner-approved B04-B-LIVE-01 attempt used the verified original T0 and independent DELTA/FULL copies. A legitimate documentation PR (#11) merged after T0, before the common T1 cutoff (2026-11-30T18:24:10Z). The local technical checkout remained pinned to the #10 tree.
+
+| Phase | GET attempts | HTTP 200 |
+|---|---:|---:|
+| PREFLIGHT | 1 | 1 |
+| DELTA | 23 | 23 |
+| FULL | 23 | 23 |
+| Total | 47 | 47 |
+
+All 47 attempts, dispatches, wire returns and receipts matched. DB-QUOTA-001/v1: one earlier reset change, no limit change or remaining increase, protected floor 1,000, reason NONE. Supervisor: EXITED, worker_exit 0, coverage COMPLETE, report_validation PASS. Worker: OBSERVED_EQUIVALENCE_WITH_CHANGE, phase SEAL. All six kinds agreed; changes were observed for branch, commit and PR only. Present counts: repository 1, commits 27, PRs 11, branches 2, releases 0, runs 0. No specific branch identity is established by the aggregate report. DELTA did not reduce GET count in this small pilot; no throughput or response-byte advantage is demonstrated.
+
+The candidate T1 digest matched the sealed DELTA database; its parent digest matched the original T0. FULL and DELTA physical/logical archive digests differ; the separately checked semantic comparison excludes strategy-specific metadata. T1 was not promoted. The owner confirmed credential revocation; the supplied transcript did not display a credential.
+
+## B05 local real-data archive roundtrip — 2026-11-30
+
+The external B05-PREP-01 native Intel gate passed 10/10 offline tests on Python 3.9.6 / SQLite 3.43.2. After explicit local approval, the real-data test returned PORTABILITY_PASS, B05_EXIT=0 and CHECKOUT_AFTER_PASS. T1 was exported using the private logical archive interface and restored to a fresh independent local destination. The re-export and semantic comparison agreed, with all six checkpoints and the same 41 present entities. The source and restored SQLite SHA-256 also matched in this run; binary equality is an observed additional result, not a portability contract across SQLite versions or hosts. The archive size reported was 92,855 bytes. Four negative controls (existing destination, tampered data, tampered manifest and incorrect trust digest) were rejected. The report confirmed source preservation, zero network requests and promotion_authorized=false.
+
+Evidence: owner-operated local aggregate reports and terminal transcripts. The private databases, archives, digests and raw logs are not published here and were not remotely inspected. This is same-host logical portability evidence, not cross-machine migration, power-loss recovery, general backup certification or production readiness. Real minimized consumer export/validation, B04/B05 native M5, nonempty release/run scopes, private-repository acquisition and B06 production-collector equivalence remain pending. No new engine version, T1 promotion, further live attempt or public data export is authorized.
 
 ## B03 method
 
