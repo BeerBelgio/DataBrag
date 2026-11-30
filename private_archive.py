@@ -2,16 +2,17 @@
 Returns private bytes; restores a fresh Journal in memory or on disk. No network.
 Caller must supply the independently trusted manifest digest on restore.
 """
-import hashlib, json, os, shutil, stat
+import hashlib, json, os, shutil, sqlite3, stat
 from pathlib import Path
-from contextlib import closing
+from contextlib import closing, contextmanager
+from types import SimpleNamespace
 from evidence import Journal, REMOVAL_RECEIPT_CHANNEL, REMOVAL_CORRELATIONS, validate_removal_input
 from memory import require, digest, validate_scope, validate_resource, instant
 
 TABLES = ('checkpoints','resources','observations','deliveries','approvals','corrections','coverage','evidence_log')
 SCHEMA = 'private-journal-archive/0.2'
-ENGINE = '0.7.0'
-READ_ENGINES = ('0.6.0', ENGINE)
+ENGINE = '0.7.1'
+READ_ENGINES = ('0.6.0', '0.7.0', ENGINE)
 MAX_ROWS = 200_000
 LIMIT = 64 * 1024 * 1024
 
@@ -160,6 +161,33 @@ def restore_private(data,manifest,*,trusted_manifest_sha256):
         j.close();raise
 
 
+@contextmanager
+def _restore_stage_connection(path, *, read_only=False):
+    # The stage is a private, exclusively reserved local file. Do not construct
+    # a disk Journal here: Journal deliberately selects WAL for ongoing use.
+    mode = 'ro' if read_only else 'rw'
+    with closing(sqlite3.connect(path.as_uri()+'?mode='+mode, uri=True,
+                                 timeout=5, isolation_level=None)) as db:
+        db.row_factory=sqlite3.Row
+        db.execute('PRAGMA foreign_keys=ON')
+        if read_only:
+            require(db.execute('PRAGMA journal_mode').fetchone()[0]=='delete',
+                    'restore stage not in DELETE mode')
+        else:
+            require(db.execute('PRAGMA journal_mode=DELETE').fetchone()[0]=='delete',
+                    'restore stage DELETE mode unavailable')
+            db.execute('PRAGMA synchronous=FULL')
+            require(db.execute('PRAGMA synchronous').fetchone()[0]==2,
+                    'restore stage FULL synchronous unavailable')
+        yield db
+
+
+def _require_no_stage_sidecars(stage):
+    require(not any(p.exists() or p.is_symlink() for p in
+                    (Path(str(stage)+suffix) for suffix in ('-wal','-shm','-journal'))),
+            'unexpected SQLite sidecars')
+
+
 def restore_to_directory(data, manifest, *, trusted_manifest_sha256, destination, source_root):
     """Restore to a new 0700 directory outside the source checkout.
 
@@ -181,13 +209,18 @@ def restore_to_directory(data, manifest, *, trusted_manifest_sha256, destination
         dest.mkdir(mode=0o700)  # exclusive reservation; no existing directory touched
         try:
             stage=dest/'.restore-incomplete.sqlite'; final=dest/'journal.sqlite'
-            with closing(Journal(stage,source_root=root,overlap=restored.overlap)) as target:
-                restored.db.backup(target.db)
+            fd=os.open(stage,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600);os.close(fd)
+            with _restore_stage_connection(stage) as db:
+                restored.db.backup(db)
+                require(db.execute('PRAGMA journal_mode').fetchone()[0]=='delete',
+                        'restore stage mode changed during backup')
+                target=SimpleNamespace(db=db,overlap=restored.overlap)
                 require(export_private(target,confirm_private=True)==_expected_reexport(data,manifest),'disk copy differs')
-                require(target.db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]==0,'checkpoint busy')
-            with closing(Journal(stage,source_root=root,overlap=restored.overlap)) as reopened:
+            _require_no_stage_sidecars(stage)
+            with _restore_stage_connection(stage,read_only=True) as db:
+                reopened=SimpleNamespace(db=db,overlap=restored.overlap)
                 require(export_private(reopened,confirm_private=True)==_expected_reexport(data,manifest),'reopened archive differs')
-            require(not any(Path(str(stage)+suffix).exists() for suffix in ('-wal','-shm','-journal')),'unexpected SQLite sidecars')
+            _require_no_stage_sidecars(stage)
             fd=os.open(dest/'restore-manifest.json',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
             with os.fdopen(fd,'wb') as stream:stream.write(manifest)
             require(not final.exists() and not final.is_symlink(),'unexpected destination file')

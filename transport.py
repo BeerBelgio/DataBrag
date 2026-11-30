@@ -1,6 +1,7 @@
 """Bounded GET-only HTTPS transport. No automatic credentials, retries or redirects."""
 import http.client, json, re, ssl, time
 from dataclasses import dataclass
+from typing import Optional
 from urllib.parse import urlencode, quote
 from adapters import Response
 from memory import require, Blocked
@@ -11,6 +12,7 @@ class Wire:
     status: int
     headers: dict
     body: bytes
+    raw_headers: Optional[tuple] = None  # preserve multiplicity before dict conversion
 
 class Rest:
     def __init__(self, repositories, *, budget, api_version, token=None, live=False,
@@ -25,7 +27,8 @@ class Rest:
         conn=http.client.HTTPSConnection('api.github.com',443,timeout=self.timeout,context=ssl.create_default_context())
         try:
             conn.request('GET',target,headers=headers); r=conn.getresponse(); data=r.read(self.max_bytes+1)
-            return Wire(r.status,dict(r.getheaders()),data)
+            raw = tuple(r.getheaders())
+            return Wire(r.status,dict(raw),data,raw)
         finally:conn.close()
     def _allowed(self,path,q):
         require(isinstance(path,str) and not any(c in path for c in ('?','#','\\','%','\r','\n')),'unsafe path')

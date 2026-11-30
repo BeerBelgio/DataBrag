@@ -1,6 +1,6 @@
 # Development Chronicle — private archive
 
-0.7.0 CANDIDATE. Format `private-journal-archive/0.2` preserves the logical rows and row IDs of the eight current journal tables, including observations, evidence, coverage, approvals, corrections and checkpoints. It also preserves the overlap configuration in the manifest. This is a private, unencrypted export, not the minimized consumer projection.
+0.7.1 CANDIDATE. Format `private-journal-archive/0.2` preserves the logical rows and row IDs of the eight current journal tables, including observations, evidence, coverage, approvals, corrections and checkpoints. It also preserves the overlap configuration in the manifest. This is a private, unencrypted export, not the minimized consumer projection.
 
 ```python
 import hashlib
@@ -17,11 +17,11 @@ path = restore_to_directory(data, manifest, trusted_manifest_sha256=trusted,
 
 The export returns NDJSON and JSON manifest bytes; the caller explicitly stores and protects them outside the checkout. The manifest is not a secret or signature. A digest computed from an untrusted incoming manifest does not authenticate it.
 
-Restore validates the archive in memory, then creates a fresh owner-only directory, copies the database into an incomplete staging file, checks logical equivalence, closes and reopens it, verifies again and renames it to `journal.sqlite`. Existing destinations are refused. On a handled failure the new directory is removed; after abrupt termination before rename an incomplete directory may remain and must not be used. No automatic replacement of the active database. The original `restore-manifest.json` records overlap and receipt; read its overlap when opening the restored Journal. It is not a current-state receipt after subsequent acquisitions. `restore_private` remains available for an in-memory restore.
+Restore validates the archive in memory, then creates a fresh owner-only directory, copies the database into an incomplete staging file, checks logical equivalence, closes it, rejects unexpected sidecars, reopens it read-only in verified DELETE journaling mode, verifies again and renames it to `journal.sqlite`. Normal Journal use subsequently enables WAL. See [SQLITE-RUNTIME-COMPAT.md](SQLITE-RUNTIME-COMPAT.md). Existing destinations are refused. On a handled failure the new directory is removed; after abrupt termination before rename an incomplete directory may remain and must not be used. No automatic replacement of the active database. The original `restore-manifest.json` records overlap and receipt; read its overlap when opening the restored Journal. It is not a current-state receipt after subsequent acquisitions. `restore_private` remains available for an in-memory restore.
 
 ## Engine compatibility
 
-The logical format and SQLite schema remain 0.2 and eight tables respectively. The 0.7.0 reader accepts trusted 0.6.0 and 0.7.0 manifests only. Restoration verifies identical logical rows and manifest fields, except that a fresh export uses `engine_version: 0.7.0`. The original on-disk restore receipt is retained unchanged. A 0.6.0 delivery without a receipt remains incomplete; no backfill or inferred proof. The reserved private `removal_receipt/v1` channel is validated against deliveries and linked observations. Keep the pre-intervention archive and its trusted digest separately. Old-writer downgrade is unsupported; restore the original archive into a fresh destination with the original engine, never overwrite the new journal. See [EVIDENCE.md](EVIDENCE.md).
+The logical format and SQLite schema remain 0.2 and eight tables respectively. The 0.7.1 reader accepts trusted 0.6.0, 0.7.0 and 0.7.1 manifests only. Restoration verifies identical logical rows and manifest fields, except that a fresh export uses `engine_version: 0.7.1`. The original on-disk restore receipt is retained unchanged. A 0.6.0 delivery without a receipt remains incomplete; no backfill or inferred proof. The reserved private `removal_receipt/v1` channel is validated against deliveries and linked observations. Keep the pre-intervention archive and its trusted digest separately. Old-writer downgrade is unsupported; restore the original archive into a fresh destination with the original engine, never overwrite the new journal. See [EVIDENCE.md](EVIDENCE.md).
 
 ## Limits
 

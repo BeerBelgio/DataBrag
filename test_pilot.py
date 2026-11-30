@@ -12,18 +12,20 @@ from pilot import PilotRest, run_pilot
 class Exchange:
     def __init__(self, remaining=5000):
         self.f = Mock(); self.calls = []; self.remaining = remaining; self.reset = int(time.time()) + 3600
-        self.status = 200; self.headers = {}; self.rate = None
+        self.status = 200; self.headers = {}; self.rate = None; self.preflight_headers = {}; self.raw_headers = None
     def __call__(self, target, headers):
         self.calls.append(target)
         if target == '/rate_limit':
             body = self.rate if self.rate is not None else {'resources': {'core': {'limit': 5000, 'remaining': self.remaining, 'reset': self.reset}}}
-            return Wire(200, {'Content-Type':'application/json'}, json.dumps(body).encode())
+            h = {'Content-Type':'application/json','X-RateLimit-Resource':'core','X-RateLimit-Limit':'5000','X-RateLimit-Remaining':str(self.remaining),'X-RateLimit-Reset':str(self.reset)}
+            h.update(self.preflight_headers)
+            return Wire(200, h, json.dumps(body).encode())
         self.remaining -= 1
         u = urlsplit(target); q = {k:int(v[0]) if k in ('page','per_page') else v[0] for k,v in parse_qs(u.query).items()}
         r = self.f.get(u.path, q)
         h = {'Content-Type':'application/json','Link':r.link,'X-RateLimit-Resource':'core','X-RateLimit-Limit':'5000','X-RateLimit-Remaining':str(self.remaining),'X-RateLimit-Reset':str(self.reset)}
         h.update(self.headers)
-        return Wire(self.status if self.status != 200 else r.status, h, json.dumps(r.body).encode())
+        return Wire(self.status if self.status != 200 else r.status, h, json.dumps(r.body).encode(), self.raw_headers)
 
 
 class PilotTests(unittest.TestCase):
