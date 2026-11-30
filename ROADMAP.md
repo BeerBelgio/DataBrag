@@ -18,7 +18,7 @@
 3. Consumer interface: independent snapshot reader and versioned contract implemented and tested offline in 0.6.0. No consumer-specific metrics or visual interpretation in the engine. Real consumer integration remains unverified. See [CONSUMER.md](CONSUMER.md).
 4. Evidence integrity: DB-EVID-001 DONE in the approved offline Journal scope, merged in PR #6. Real source authentication and definitive occurrence correlation remain open research.
 5. Real acquisition: bounded first-pilot harness implemented and tested offline. Live test remains NOT_RUN / NOT_AUTHORIZED, with separate explicit permissions and budget. See [REAL-ACQUISITION.md](REAL-ACQUISITION.md). Offline equivalence does not demonstrate production equivalence.
-6. Distribution: confirm rights, attribution, final license terms, privacy review and portability before any public release. No automatic publication or new workflows.
+6. Distribution: PolyForm Noncommercial 1.0.0 selected; see LICENSE.md and NOTICE.md. Confirm remaining rights, provenance, privacy review, backup and portability gates before any public release. Public repository visibility requires a separate owner decision. No automatic publication or new workflows.
 
 ## Development discipline
 
