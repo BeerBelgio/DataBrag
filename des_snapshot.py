@@ -38,6 +38,7 @@ def release_delta(rows,b,cutoff,*,boundary_proven=False):
     require(boundary_proven is True,'disjoint boundary not qualified')
     require(b==baseline('demo-release-scope',4),'wrong synthetic baseline')
     require(instant(cutoff)>=instant(b['cutoff']),'baseline cutoff')
+    require(set(rows)=={rid for rid,at in RELEASE_DECISIONS.items() if instant(at)<=instant(cutoff)},'synthetic release coverage missing or extra')
     keys=set()
     for rid,row in rows.items():
         require(rid in RELEASE_DECISIONS and row['draft'] is False and row['prerelease'] is False,'unqualified release')

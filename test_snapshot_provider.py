@@ -37,13 +37,16 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(Blocked):release_delta({},b,T2,boundary_proven=True)
     def test_missing_and_zero(self):
         self.assertIsNone(self.doc['metrics']['TEST SESSIONS']['value'])
-        m=sample();m.releases=[release(1)]
-        out=build(m,T2)
+        m=Mock()
+        out=build(m,T0)
         self.assertEqual(decode(out,sha(out))['metrics']['RELEASES']['delta'],0)
         bad=copy.deepcopy(self.doc);bad['metrics']['TEST SESSIONS']['value']=0
         with self.assertRaises(Blocked):decode(encode(bad),sha(encode(bad)))
     def test_release_unqualified(self):
         m=sample();m.releases.append(release(3))
+        with self.assertRaises(Blocked):build(m,T2)
+    def test_missing_qualified_release(self):
+        m=sample();m.releases=[release(1)]
         with self.assertRaises(Blocked):build(m,T2)
     def test_release_timestamp_drift(self):
         m=sample();m.releases[1]['published_at']=T2
@@ -79,12 +82,12 @@ class SnapshotTests(unittest.TestCase):
             maintenance=build(m,T3)
             self.assertEqual(promote_local(p,maintenance,sha(maintenance),sha(self.raw)),'NOOP')
             self.assertEqual(p.read_bytes(),self.raw)
-            older=build(Mock(),T1)
+            older=build(Mock(),T0)
             with self.assertRaises(Blocked):promote_local(p,older,sha(older),sha(self.raw))
             self.assertEqual(p.read_bytes(),self.raw)
     def test_update_on_change(self):
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'snapshot.json';old=build(Mock(),T1)
+            p=Path(d)/'snapshot.json';old=build(Mock(),T0)
             promote_local(p,old,sha(old),None)
             self.assertEqual(promote_local(p,self.raw,sha(self.raw),sha(old)),'UPDATED')
             self.assertEqual(p.read_bytes(),self.raw)
