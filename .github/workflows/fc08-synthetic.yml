@@ -22,8 +22,7 @@ jobs:
           python3 -B snapshot_provider.py --output "$RUNNER_TEMP/fc08-snapshot.json"
           python3 -B snapshot_provider.py --output "$RUNNER_TEMP/fc08-repeat.json"
           cmp "$RUNNER_TEMP/fc08-snapshot.json" "$RUNNER_TEMP/fc08-repeat.json"
-          if test -f fixtures/fc08-snapshot.json; then cmp fixtures/fc08-snapshot.json "$RUNNER_TEMP/fc08-snapshot.json"; fi
+          cmp fixtures/fc08-snapshot.json "$RUNNER_TEMP/fc08-snapshot.json"
+          (cd fixtures && sha256sum -c fc08-snapshot.sha256)
           sha256sum "$RUNNER_TEMP/fc08-snapshot.json"
-          echo "FC08_SYNTHETIC_FIXTURE_BEGIN"
-          cat "$RUNNER_TEMP/fc08-snapshot.json"
-          echo "FC08_SYNTHETIC_FIXTURE_END"
+          echo "FC08_CANONICAL_FIXTURE_MATCH"
