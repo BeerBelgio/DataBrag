@@ -174,7 +174,8 @@ class Readiness(unittest.TestCase):
         with self.assertRaises(Blocked):registry(r)
     def test_historical_bot_predicate(self):
         m=self.m.items['demo/des']
-        next(c for c in m.commits if c['sha']==A)['author']['login']='service[bot]'
+        row=next(c for c in m.commits if c['sha']==A)
+        row['author']={**row['author'],'login':'service[bot]'}
         # Rebuild the fictional authority binding to the altered fact; bot
         # must still be rejected even with an explicit ELIGIBLE disposition.
         r,a=config(self.m,self.t)
