@@ -6,7 +6,7 @@ import json
 import re
 from adapters import Adapter
 from evidence import Journal
-from memory import digest, instant, require
+from memory import Blocked, digest, instant, require
 from snapshot_provider import SCHEMA, METRICS, KINDS, GAPS, CAP, encode, fields, number, hex64, sha
 from des_snapshot import metric
 
@@ -37,8 +37,11 @@ def parse(raw,pin):
             require(k not in d,'duplicate key')
             d[k]=v
         return d
-    doc=json.loads(raw.decode('utf-8'),object_pairs_hook=pairs)
-    require(encode(doc)==raw,'canonical bytes')
+    try:
+        doc=json.loads(raw.decode('utf-8'),object_pairs_hook=pairs)
+        require(encode(doc)==raw,'canonical bytes')
+    except (ValueError,TypeError,UnicodeError,RecursionError):
+        raise Blocked('invalid canonical document') from None
     return doc
 
 def registry(doc):
@@ -49,13 +52,19 @@ def registry(doc):
     for s in doc['sources']:
         fields(s,'id locator role kinds')
         numeric_id(s['id'])
-        require(type(s['locator']) is str and re.fullmatch(r'demo/[a-z0-9-]+',s['locator']) is not None,'synthetic locator')
+        # Public real source identities may be exercised only with invented
+        # wire responses. They do not authorize a live connection.
+        if s['id'] in DES_REGISTRY_CANDIDATE:
+            require((s['locator'],s['role'])==DES_REGISTRY_CANDIDATE[s['id']],'DES registry mismatch')
+        else:
+            require(type(s['locator']) is str and re.fullmatch(r'demo/[a-z0-9-]+',s['locator']) is not None,'synthetic locator')
         require(s['role'] in ('DES','INDEX','HUB','B4M4L'),'role')
         require(s['id'] not in ids and s['locator'] not in names and s['role'] not in roles,'registry collision')
         ids.add(s['id']);names.add(s['locator']);roles.add(s['role'])
         require(type(s['kinds']) is list and s['kinds']==[k for k in KINDS if k in s['kinds']]
                 and 'repository' in s['kinds'] and 'commit' in s['kinds'],'scope inventory')
     require('DES' in roles,'DES source missing')
+    require(not (ids & DES_REGISTRY_CANDIDATE.keys()) or ids <= DES_REGISTRY_CANDIDATE.keys(),'mixed registry namespaces')
     return {s['id']:s for s in doc['sources']}
 
 def collect(transport, reg, cutoffs, *, page_size=100):
@@ -65,7 +74,8 @@ def collect(transport, reg, cutoffs, *, page_size=100):
     sources=registry(reg)
     require(set(cutoffs)==set(sources),'cutoff scope')
     # No live transport, even if a caller constructs one by mistake.
-    require(getattr(transport,'_token',None) is None,'live transport forbidden')
+    from transport import Rest
+    require(type(transport) is Rest and transport._token is None and transport._exchange != transport._https,'offline Rest required')
     j=Journal(':memory:')
     facts={};coverage=[]
     try:
@@ -81,6 +91,11 @@ def collect(transport, reg, cutoffs, *, page_size=100):
                 rows=j.rows(rid,kind)
                 require(all(r['state']=='PRESENT' for r in rows),'non-present resource')
                 facts[rid][kind]={r['rid']:json.loads(r['payload']) for r in rows}
+                if kind=='commit':
+                    for r in rows:
+                        evidence=j.evidence(rid,kind,r['rid'],'account_association')
+                        require(bool(evidence),'commit association missing')
+                        facts[rid][kind][r['rid']]['fc08_account_association']=json.loads(evidence[-1]['record'])
                 coverage.append({'source_id':rid,'kind':kind,'cutoff':cutoff,
                     'coverage':cov['quality'],'gaps':sorted(cov['gaps']),'anchor':cp['anchor']})
             require(a.head()==j.checkpoint(rid,'commit')['anchor'],'main drift across scopes')
@@ -187,6 +202,10 @@ def qualified_group(event, sources, facts):
         require(kind=='commit','commit mapping')
         # Git committer time is a historical proxy, not authenticated authorship.
         require(event['at']==payload['git_committer']['date'],'commit time mismatch')
+        account=payload['fc08_account_association']['author']
+        login=(account or {}).get('login','')
+        require('[bot]' not in (login+' '+payload['git_author']['name']).lower(),'bot excluded by historical predicate')
+        require(account is not None,'unqualified account association')
         return (rid,kind,native)
     if name=='RELEASES':
         require(kind=='release' and payload['draft'] is False and payload['prerelease'] is False
@@ -215,7 +234,8 @@ def build(transport, registry_raw, registry_pin, authority_raw, authority_pin, c
     require(type(auth['plans']) is dict and set(auth['plans'])==set(HISTORICAL),'plan inventory')
     require(type(auth['decisions']) is list and len(auth['decisions'])<=2000,'decision bound')
     require(type(auth['activities']) is list and auth['activities']==sorted(set(auth['activities'])),'activity identity')
-    for x in auth['activities']:ident(x)
+    for x in auth['activities']:
+        require(type(x) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}',x) is not None,'invalid activity identity')
     facts,coverage=collect(transport,reg,cutoffs,page_size=page_size)
     top=max(cutoffs.values(),key=instant)
     # Conflict detection before aggregation; replay identical evidence is a no-op.
@@ -249,6 +269,13 @@ def build(transport, registry_raw, registry_pin, authority_raw, authority_pin, c
         require(type(expected) is list and expected==sorted(expected) and all(type(g) is list and len(g)==3 and all(type(x) is str for x in g) for g in expected),'group inventory')
         require(len(expected)==len({tuple(g) for g in expected}),'duplicate expected group')
         require(all(e['disposition']!='REVIEW' for e,g in relevant),'unresolved eligible scope')
+        # No eligible event outside the independently approved scope inventory.
+        if name=='RELEASES':
+            tags=set()
+            for e,g in relevant:
+                if g is None:continue
+                tag=(e['source'],facts[e['source']]['release'][e['native']]['tag_name'])
+                require(tag not in tags,'release tag conflict');tags.add(tag)
         groups=set()
         for e,g in relevant:
             if g is None:continue

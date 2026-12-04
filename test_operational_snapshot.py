@@ -2,6 +2,8 @@ import copy
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit,parse_qs
@@ -11,7 +13,7 @@ from adapters import Response
 from transport import Rest,Wire
 from memory import Blocked,digest
 from snapshot_provider import encode,sha
-from operational_snapshot import build,collect,decode,semantic,catalog_from_des,SYNTHETIC_POLICY
+from operational_snapshot import build,collect,decode,semantic,catalog_from_des,SYNTHETIC_POLICY,DES_REGISTRY_CANDIDATE,registry
 from snapshot_output import git,ref,read,prepare,publish,REF
 
 T3='2026-11-24T13:00:00Z'
@@ -132,10 +134,10 @@ class Readiness(unittest.TestCase):
             git(p,'init','--bare',str(remote));git(p,'init',str(w1));git(p,'init',str(w2))
             pin=sha(self.raw)
             root=prepare(w1,remote,None,None,self.raw,pin)
-            self.assertEqual(publish(w1,remote,None,root),'UPDATED')
+            self.assertEqual(publish(w1,remote,None,root,None,self.raw,pin),'UPDATED')
             self.assertEqual(read(w2,remote,root,pin)[0],self.raw)
             self.assertIsNone(prepare(w2,remote,root,pin,self.raw,pin))
-            self.assertEqual(publish(w2,remote,root,None),'NOOP')
+            self.assertEqual(publish(w2,remote,root,None,pin,self.raw,pin),'NOOP')
             t='2026-11-24T14:00:00Z'
             a=copy.deepcopy(self.a);a['activities'].append('demo-task-3')
             one=run(self.m,self.r,a,{'101':T3,'102':t})
@@ -144,8 +146,11 @@ class Readiness(unittest.TestCase):
             c1=prepare(w1,remote,root,pin,one,sha(one))
             c2=prepare(w2,remote,root,pin,two,sha(two))
             self.assertNotEqual(c1,c2)
-            self.assertEqual(publish(w1,remote,root,c1),'UPDATED')
-            with self.assertRaises(Blocked):publish(w2,remote,root,c2)
+            with self.assertRaises(Blocked):
+                publish(w1,remote,root,c1,pin,two,sha(two))
+            self.assertEqual(ref(w1,remote),root)
+            self.assertEqual(publish(w1,remote,root,c1,pin,one,sha(one)),'UPDATED')
+            with self.assertRaises(Blocked):publish(w2,remote,root,c2,pin,two,sha(two))
             # Even without the preflight, a non-force push of the sibling fails.
             with self.assertRaises(Blocked):git(w2,'push',str(remote),c2+':'+REF)
             self.assertEqual(ref(w2,remote),c1)
@@ -153,11 +158,60 @@ class Readiness(unittest.TestCase):
             with self.assertRaises(Blocked):prepare(w2,remote,c1,sha(one),self.raw,pin)
             with self.assertRaises(Blocked):prepare(w2,remote,c1,sha(one),b'bad',sha(b'bad'))
             self.assertEqual(ref(w2,remote),c1)
+    def test_real_registry_names_fictional_wire_only(self):
+        r={'synthetic':True,'policy':SYNTHETIC_POLICY,'sources':[
+            {'id':rid,'locator':loc,'role':role,'kinds':['repository','commit','release']}
+            for rid,(loc,role) in DES_REGISTRY_CANDIDATE.items()]}
+        self.assertEqual(len(registry(r)),4)
+        mock=MultiMock();mock.items={}
+        for s in r['sources']:
+            m=Mock();m.repo['id']=int(s['id']);m.repo['full_name']=s['locator']
+            mock.items[s['locator']]=m
+        facts,coverage=collect(mock.rest(),r,{s['id']:T0 for s in r['sources']},page_size=2)
+        self.assertEqual(set(facts),set(DES_REGISTRY_CANDIDATE))
+        self.assertEqual(len(coverage),12)
+        r['sources'][0]['locator']='demo/wrong'
+        with self.assertRaises(Blocked):registry(r)
+    def test_historical_bot_predicate(self):
+        m=self.m.items['demo/des']
+        next(c for c in m.commits if c['sha']==A)['author']['login']='service[bot]'
+        # Rebuild the fictional authority binding to the altered fact; bot
+        # must still be rejected even with an explicit ELIGIBLE disposition.
+        r,a=config(self.m,self.t)
+        with self.assertRaises(Blocked):run(self.m,r,a,self.t)
+    def test_parallel_push_siblings(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);remote=p/'remote.git';w1=p/'one';w2=p/'two'
+            git(p,'init','--bare',str(remote));git(p,'init',str(w1));git(p,'init',str(w2))
+            pin=sha(self.raw)
+            root=prepare(w1,remote,None,None,self.raw,pin)
+            publish(w1,remote,None,root,None,self.raw,pin)
+            a=copy.deepcopy(self.a);a['activities'].append('demo-task-3')
+            one=run(self.m,self.r,a,{'101':T3,'102':'2026-11-24T14:00:00Z'})
+            a['activities'].append('demo-task-4')
+            two=run(self.m,self.r,a,{'101':T3,'102':'2026-11-24T14:00:00Z'})
+            c1=prepare(w1,remote,root,pin,one,sha(one));c2=prepare(w2,remote,root,pin,two,sha(two))
+            barrier=Barrier(2)
+            def compete(work,oid):
+                barrier.wait(timeout=5)
+                try:
+                    git(work,'push','--porcelain',str(remote),oid+':'+REF)
+                    return oid
+                except Blocked:
+                    return None
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f1=pool.submit(compete,w1,c1);f2=pool.submit(compete,w2,c2)
+                results=[f1.result(),f2.result()]
+            self.assertEqual(len([v for v in results if v is not None]),1)
+            winner=next(v for v in results if v is not None)
+            self.assertEqual(ref(w1,remote),winner)
+            raw=one if winner==c1 else two
+            self.assertEqual(read(w1,remote,winner,sha(raw))[0],raw)
     def test_per_source_cutoff_regression(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);remote=p/'remote.git';w=p/'work'
             git(p,'init','--bare',str(remote));git(p,'init',str(w))
-            root=prepare(w,remote,None,None,self.raw,sha(self.raw));publish(w,remote,None,root)
+            root=prepare(w,remote,None,None,self.raw,sha(self.raw));publish(w,remote,None,root,None,self.raw,sha(self.raw))
             a=copy.deepcopy(self.a);a['activities'].append('demo-task-3')
             newer=run(self.m,self.r,a,{'101':T1,'102':'2026-11-24T14:00:00Z'})
             with self.assertRaises(Blocked):prepare(w,remote,root,sha(self.raw),newer,sha(newer))

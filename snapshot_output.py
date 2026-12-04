@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from memory import require, instant
 from operational_snapshot import decode, semantic
-from snapshot_provider import sha
+from snapshot_provider import sha, hex64
 
 REF='refs/heads/snapshot-output'
 PATH='snapshots/current.json'
@@ -40,11 +40,16 @@ def read(work,remote,expected,expected_pin):
     """Pin commit and exact snapshot bytes independently of mutable branch tip."""
     require(ref(work,remote)==expected,'stale output ref')
     git(work,'fetch','--no-tags',local_remote(remote),expected)
-    require(git(work,'ls-tree','-r','--name-only',expected).decode().splitlines()==[PATH],'output allowlist')
+    output_file(work,expected)
     raw=git(work,'show',expected+':'+PATH)
     return raw,decode(raw,expected_pin)
 
-def prepare(work,remote,expected,previous_pin,candidate,candidate_pin):
+def output_file(work,oid):
+    rows=git(work,'ls-tree','-r',oid).decode().splitlines()
+    require(len(rows)==1 and rows[0].startswith('100644 blob ') and rows[0].endswith('\t'+PATH),'output allowlist')
+    return git(work,'show',oid+':'+PATH)
+
+def transition(work,remote,expected,previous_pin,candidate,candidate_pin):
     new=decode(candidate,candidate_pin)
     require(ref(work,remote)==expected,'stale expected head')
     if expected is not None:
@@ -56,10 +61,15 @@ def prepare(work,remote,expected,previous_pin,candidate,candidate_pin):
         require(all(instant(b[k])>=instant(a[k]) for k in a),'regressed source cutoff')
         require(old['policy']==new['policy'],'policy change')
         if semantic(new)==semantic(old):
-            return None
+            return 'NOOP'
         require(instant(new['cutoff'])>instant(old['cutoff']),'conflicting cutoff')
     else:
         require(previous_pin is None,'unexpected seed pin')
+    return 'UPDATED'
+
+def prepare(work,remote,expected,previous_pin,candidate,candidate_pin):
+    if transition(work,remote,expected,previous_pin,candidate,candidate_pin)=='NOOP':
+        return None
     blob=git(work,'hash-object','-w','--stdin',data=candidate).decode().strip()
     sub=git(work,'mktree',data=('100644 blob '+blob+'\tcurrent.json\n').encode()).decode().strip()
     tree=git(work,'mktree',data=('040000 tree '+sub+'\tsnapshots\n').encode()).decode().strip()
@@ -68,18 +78,22 @@ def prepare(work,remote,expected,previous_pin,candidate,candidate_pin):
     oid=git(work,*args,data=b'FC08 synthetic snapshot output\n').decode().strip()
     return oid
 
-def publish(work,remote,expected,oid):
+def publish(work,remote,expected,oid,previous_pin,candidate,candidate_pin):
     """Separate exact-parent non-force push: server rejects sibling races.
     For seed, absent-ref race fails because unrelated root is non-fast-forward.
     No force push, auto-retry, or real GitHub credentials.
     """
-    require(ref(work,remote)==expected,'stale expected head')
-    if oid is None:
+    action=transition(work,remote,expected,previous_pin,candidate,candidate_pin)
+    if action=='NOOP':
+        require(oid is None,'unexpected commit for no-op')
         return 'NOOP'
+    require(type(oid) is str and len(oid)==40,'missing prepared commit')
     parents=git(work,'rev-list','--parents','-n','1',oid).decode().split()
     require(parents==([oid] if expected is None else [oid,expected]),'not direct successor')
-    require(git(work,'ls-tree','-r','--name-only',oid).decode().splitlines()==[PATH],'output inventory')
-    raw=git(work,'show',oid+':'+PATH);decode(raw,sha(raw))
+    raw=output_file(work,oid)
+    require(raw==candidate and sha(raw)==candidate_pin,'candidate substitution')
+    decode(raw,candidate_pin)
+    require(ref(work,remote)==expected,'stale expected head')
     git(work,'push','--porcelain',local_remote(remote),oid+':'+REF)
     require(ref(work,remote)==oid,'uncertain concurrent outcome')
     return 'UPDATED'
