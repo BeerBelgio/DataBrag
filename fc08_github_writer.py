@@ -1,4 +1,5 @@
 """Synthetic GitHub trial only. Invoke exclusively in a reviewed main workflow after owner GO."""
+from contextlib import contextmanager
 import base64
 import os
 import re
@@ -7,7 +8,7 @@ import tempfile
 from pathlib import Path
 from operational_snapshot import parse, decode, _validate, _semantic, semantic
 from fc08_admission import POLICY, KINDS, DES_REGISTRY_CANDIDATE
-from memory import require
+from memory import Blocked, require
 from snapshot_output import _Writer, REF as PRODUCTION_REF
 
 URL = 'https://github.com/BeerBelgio/DataBrag.git'
@@ -48,6 +49,18 @@ def _authorized_write(go_bytes,owner_pin,candidate,candidate_pin,previous_head,p
     require([previous_head,previous_pin,candidate_pin] in go['transitions'],'transition not approved')
     require(previous_head is None or re.fullmatch('[0-9a-f]{40}',previous_head),'expected head')
     decoder(candidate,candidate_pin)
+    with workspace(token_provider) as (work,run):
+        writer=_Writer(branch,run,decoder,semantics)
+        oid=writer.prepare(work,URL,previous_head,previous_pin,candidate,candidate_pin)
+        return writer.publish(work,URL,previous_head,oid,previous_pin,candidate,candidate_pin)
+
+
+class RefRejected(Blocked):
+    """Server reported a rejected update. Never retry."""
+
+
+@contextmanager
+def workspace(token_provider, before_push=None):
     token=token_provider()
     require(isinstance(token,str) and re.fullmatch('[A-Za-z0-9_-]+',token),'test credential')
     auth=base64.b64encode(('x-access-token:'+token).encode()).decode()
@@ -62,10 +75,18 @@ def _authorized_write(go_bytes,owner_pin,candidate,candidate_pin,previous_head,p
         def run(cwd,*args,data=None):
             cmd=['/usr/bin/git','-c','http.followRedirects=false','-c','core.hooksPath=/dev/null',
                  '-c','credential.helper=','-C',str(cwd),*args]
+            if args[0]=='push' and before_push is not None:
+                before_push()
             p=subprocess.run(cmd,input=data,env=env,capture_output=True,timeout=30)
-            require(p.returncode==0,'GitHub trial rejected or uncertain; inspect ref before any decision')
+            if p.returncode and args[0]=='push':
+                # Porcelain identifies rejected ref updates. Transport, permission and
+                # ruleset errors are not evidence of sibling exclusion.
+                report=(p.stdout+p.stderr).lower()
+                if (b'non-fast-forward' in report or b'fetch first' in report or
+                        (b'cannot lock ref' in report and b'expected' in report) or
+                        b'failed to update ref' in report and b'[remote rejected]' in report):
+                    raise RefRejected('concurrent ref update rejected')
+            require(p.returncode==0,'GitHub operation rejected or uncertain; inspect ref')
             return p.stdout
         run(work,'init','--bare','--template=')
-        writer=_Writer(branch,run,decoder,semantics)
-        oid=writer.prepare(work,URL,previous_head,previous_pin,candidate,candidate_pin)
-        return writer.publish(work,URL,previous_head,oid,previous_pin,candidate,candidate_pin)
+        yield work,run
