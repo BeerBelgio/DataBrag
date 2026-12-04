@@ -52,6 +52,13 @@ def inputs(raw, pin):
         hex64(h)
     require(isinstance(b['activities'],list) and b['activities']==sorted(set(b['activities'])) and
             all(re.fullmatch(r'[A-Z0-9]+-[0-9]{3}',v) for v in b['activities']),'activities')
+    ids=[]
+    for project in b['projects']:
+        fields(project,'id state collaboration')
+        require(re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,79}',project['id']) and
+                project['state'] in ('HOLD','ACTIVE','COMPLETED') and project['collaboration'] is None,'pinned catalog')
+        ids.append(project['id'])
+    require(ids and ids==sorted(set(ids)), 'project inventory')
     return b
 
 
@@ -71,7 +78,7 @@ def admission(binding, pin, facts, coverage, *, delta_raw=None, delta_pin=None):
     require((delta_raw is None)==(delta_pin is None),'decision pin missing')
     plans={}
     if delta_pin is not None:
-        d=parse(delta_raw,delta_pin)
+        d=parse(delta_raw,delta_pin,limit=16*1024*1024)
         fields(d,'policy binding_sha256 coverage_sha256 plans')
         require(d['policy']==POLICY and d['binding_sha256']==pin and d['coverage_sha256']==digest(coverage),'delta scope')
         plans=d['plans'];require(type(plans) is dict and set(plans)<={'COMMITS','RELEASES'},'dynamic metric')
@@ -130,7 +137,9 @@ def admission(binding, pin, facts, coverage, *, delta_raw=None, delta_pin=None):
             groups.add(g)
         require(set(covered)==observed and [list(g) for g in sorted(groups)]==p['expected_groups'],'incomplete approved scope')
         out[name]=metric(base['value']+len(groups),'BASELINE_DELTA',basis,
-                         {'proof':delta_pin,'baseline':base,'groups':p['expected_groups']},baseline=base,delta=len(groups))
+                         {'scope':p['disjoint_scope_sha256'],'inventory':p['baseline_inventory_sha256'],
+                          'decisions':[digest(covered[k]) for k in sorted(covered)],
+                          'baseline':base,'groups':p['expected_groups']},baseline=base,delta=len(groups))
     for name,rows in [('PROJECTS',b['projects']),('ACTIVITIES',b['activities'])]:
         out[name]=metric(len(rows),'FULL','des-catalog-'+name.lower(),rows)
     doc=dict(schema=SCHEMA,synthetic=False,policy=POLICY,cutoff=max((s['cutoff'] for s in coverage),key=instant),

@@ -29,9 +29,11 @@ def local_remote(path):
     return str(p)
 
 class _Writer:
-    def __init__(self, branch, run):
+    def __init__(self, branch, run, decoder=decode, semantics=semantic):
         self.branch = branch
         self.run = run
+        self.decode = decoder
+        self.semantic = semantics
 
     def ref(self,work,address):
         rows=self.run(work,'ls-remote','--refs',address,self.branch).decode().splitlines()
@@ -45,9 +47,8 @@ class _Writer:
         """Pin commit and exact snapshot bytes independently of mutable branch tip."""
         require(self.ref(work,address)==expected,'stale output ref')
         self.run(work,'fetch','--no-tags',address,expected)
-        self.output_file(work,expected)
-        raw=self.run(work,'show',expected+':'+PATH)
-        return raw,decode(raw,expected_pin)
+        raw=self.output_file(work,expected)
+        return raw,self.decode(raw,expected_pin)
 
     def output_file(self,work,oid):
         rows=self.run(work,'ls-tree','-r',oid).decode().splitlines()
@@ -55,7 +56,7 @@ class _Writer:
         return self.run(work,'show',oid+':'+PATH)
 
     def transition(self,work,address,expected,previous_pin,candidate,candidate_pin):
-        new=decode(candidate,candidate_pin)
+        new=self.decode(candidate,candidate_pin)
         require(self.ref(work,address)==expected,'stale expected head')
         if expected is not None:
             raw,old=self.read(work,address,expected,previous_pin)
@@ -65,7 +66,7 @@ class _Writer:
             require(a.keys()==b.keys(),'scope change requires separate authority')
             require(all(instant(b[k])>=instant(a[k]) for k in a),'regressed source cutoff')
             require(old['policy']==new['policy'],'policy change')
-            if semantic(new)==semantic(old):
+            if self.semantic(new)==self.semantic(old):
                 return 'NOOP'
             require(instant(new['cutoff'])>instant(old['cutoff']),'conflicting cutoff')
         else:
@@ -80,7 +81,7 @@ class _Writer:
         tree=self.run(work,'mktree',data=('040000 tree '+sub+'\tsnapshots\n').encode()).decode().strip()
         args=['commit-tree',tree]
         if expected is not None:args+=['-p',expected]
-        oid=self.run(work,*args,data=b'FC08 synthetic snapshot output\n').decode().strip()
+        oid=self.run(work,*args,data=b'FC08 snapshot output\n').decode().strip()
         return oid
 
     def publish(self,work,address,expected,oid,previous_pin,candidate,candidate_pin):
@@ -98,7 +99,7 @@ class _Writer:
         require(parents==([oid] if expected is None else [oid,expected]),'not direct successor')
         raw=self.output_file(work,oid)
         require(raw==candidate and sha(raw)==candidate_pin,'candidate substitution')
-        decode(raw,candidate_pin)
+        self.decode(raw,candidate_pin)
         require(self.ref(work,address)==expected,'stale expected head')
         self.run(work,'push','--porcelain',address,oid+':'+self.branch)
         self.read(work,address,oid,candidate_pin)

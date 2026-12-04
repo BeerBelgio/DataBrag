@@ -28,8 +28,8 @@ def ident(v):
 def numeric_id(v):
     require(type(v) is str and re.fullmatch(r'[1-9][0-9]{0,19}',v) is not None,'invalid source identity')
 
-def parse(raw,pin):
-    require(type(raw) is bytes and len(raw)<=CAP,'document bound')
+def parse(raw,pin,*,limit=CAP):
+    require(type(raw) is bytes and len(raw)<=limit,'document bound')
     hex64(pin);require(sha(raw)==pin,'document pin')
     def pairs(xs):
         d={}
@@ -162,6 +162,9 @@ def decode(raw,pin):
 
 def semantic(doc):
     validate(doc)
+    return _semantic(doc)
+
+def _semantic(doc):
     return digest({'schema':doc['schema'],'synthetic':doc['synthetic'],'policy':doc['policy'],
       'projects':doc['projects'],'metrics':doc['metrics'],
       'scopes':[{k:v for k,v in s.items() if k not in ('cutoff','anchor')} for s in doc['sources']]})
