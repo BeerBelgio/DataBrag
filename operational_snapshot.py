@@ -76,12 +76,15 @@ def collect(transport, reg, cutoffs, *, page_size=100):
     # No live transport, even if a caller constructs one by mistake.
     from transport import Rest
     require(type(transport) is Rest and transport._token is None and transport._exchange != transport._https,'offline Rest required')
+    return _collect_sources(sources,cutoffs,lambda _:transport,page_size)
+
+def _collect_sources(sources,cutoffs,transport_for,page_size):
     j=Journal(':memory:')
     facts={};coverage=[]
     try:
         for rid,s in sorted(sources.items()):
             cutoff=cutoffs[rid];instant(cutoff)
-            a=Adapter(transport,rid,s['locator'],page_size=page_size)
+            a=Adapter(transport_for(s),rid,s['locator'],page_size=page_size)
             require(a.guard()['payload']['full_name']==s['locator'],'locator mismatch')
             facts[rid]={}
             for kind in s['kinds']:
@@ -108,8 +111,11 @@ def validate(doc):
     """Same 0.1 fields and modes; generalizes source cardinality only.
     Synthetic policy remains mandatory. No schema or canonical fixture change.
     """
+    return _validate(doc,True,SYNTHETIC_POLICY)
+
+def _validate(doc, synthetic, policy):
     fields(doc,'schema synthetic policy cutoff sources metrics projects')
-    require(doc['schema']==SCHEMA and doc['synthetic'] is True and doc['policy']==SYNTHETIC_POLICY,'synthetic contract')
+    require(doc['schema']==SCHEMA and doc['synthetic'] is synthetic and doc['policy']==policy,'snapshot policy')
     top=instant(doc['cutoff'])
     require(type(doc['sources']) is list and 0<len(doc['sources'])<=100,'scope count')
     keys=[];clocks={}
@@ -177,7 +183,10 @@ def catalog_from_des(root, dashboard):
         status=dashboard.status_data(paths[0].read_text(encoding='utf-8'),paths[0])
         tasks=dashboard.tasks_data(paths[1].read_text(encoding='utf-8'),paths[1],status)
         state=status['work_state']
-        projects.append({'id':folder.name,'state':'COMPLETED' if state in ('DONE','COMPLETED') else ('HOLD' if state=='PAUSED' else 'ACTIVE'),'collaboration':None})
+        states = dict.fromkeys(('TO_PREPARE','READY_FOR_CODEX','IN_CODEX','CODEX_DELIVERED_REVIEW','AWAITING_MATTE_TEST','FEEDBACK_READY'),'ACTIVE')
+        states.update(PAUSED='HOLD', DONE='COMPLETED', COMPLETED='COMPLETED')
+        require(state in states,'unmapped DES work state')
+        projects.append({'id':folder.name,'state':states[state],'collaboration':None})
         activities.extend(t['id'] for t in tasks)
     require(projects and len(activities)==len(set(activities)),'catalog collision')
     return projects,sorted(activities)
