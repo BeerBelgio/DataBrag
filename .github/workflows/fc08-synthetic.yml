@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   qualify:
-    if: github.event.pull_request.draft && github.head_ref == 'fc08/snapshot-provider-synthetic' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.draft && (github.head_ref == 'fc08/snapshot-provider-synthetic' || github.head_ref == 'fc08/credential-compatibility') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -30,3 +30,5 @@ jobs:
         run: python3 -B -m unittest -v test_operational_snapshot
       - name: Operational admission and writer launcher (fictional inputs, offline)
         run: python3 -B -m unittest -v test_fc08_binding test_fc08_writer_trial
+      - name: Credential compatibility (fictional inputs, offline)
+        run: python3 -B -m unittest -v test_fc08_credentials
