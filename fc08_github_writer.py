@@ -62,7 +62,9 @@ class RefRejected(Blocked):
 @contextmanager
 def workspace(token_provider, before_push=None):
     token=token_provider()
-    require(isinstance(token,str) and re.fullmatch('[A-Za-z0-9_-]+',token),'test credential')
+    # Treat GitHub credentials as opaque printable ASCII, not a token format.
+    require(isinstance(token,str) and bool(token) and all(33 <= ord(c) <= 126 for c in token),
+            'test credential')
     auth=base64.b64encode(('x-access-token:'+token).encode()).decode()
     with tempfile.TemporaryDirectory(prefix='fc08-writer-') as tmp:
         work=Path(tmp)
