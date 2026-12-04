@@ -174,8 +174,10 @@ def acquire_once(binding, binding_pin, go_raw, trusted_go_pin, *, code_head, tok
     with (folder/(trusted_go_pin+'.used')).open('xb') as claim:
         claim.write(trusted_go_pin.encode());claim.flush();os.fsync(claim.fileno())
     def start(s):
+        require(datetime.now(timezone.utc)<instant(go['expires_at']),'GO expired')
         pilot=ReadOnlyPilot(s['locator'],budget=50,api_version='2022-11-28',live=True,approved=True,token=token)
         pilot.preflight()
         return pilot
-    facts,coverage=_collect_sources(b['sources'],go['cutoffs'],start,100)
+    facts,coverage=_collect_sources(b['sources'],go['cutoffs'],start,100,public_main_only=True)
+    require(datetime.now(timezone.utc)<instant(go['expires_at']),'GO expired during collection')
     return admission(binding,binding_pin,facts,coverage,delta_raw=delta_raw,delta_pin=go['delta_sha256'])

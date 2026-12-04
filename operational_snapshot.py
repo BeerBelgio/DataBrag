@@ -78,14 +78,17 @@ def collect(transport, reg, cutoffs, *, page_size=100):
     require(type(transport) is Rest and transport._token is None and transport._exchange != transport._https,'offline Rest required')
     return _collect_sources(sources,cutoffs,lambda _:transport,page_size)
 
-def _collect_sources(sources,cutoffs,transport_for,page_size):
+def _collect_sources(sources,cutoffs,transport_for,page_size,*,public_main_only=False):
     j=Journal(':memory:')
     facts={};coverage=[]
     try:
         for rid,s in sorted(sources.items()):
             cutoff=cutoffs[rid];instant(cutoff)
             a=Adapter(transport_for(s),rid,s['locator'],page_size=page_size)
-            require(a.guard()['payload']['full_name']==s['locator'],'locator mismatch')
+            metadata=a.guard()['payload']
+            require(metadata['full_name']==s['locator'],'locator mismatch')
+            if public_main_only:
+                require(metadata['private'] is False and metadata['default_branch']=='main','public main required')
             facts[rid]={}
             for kind in s['kinds']:
                 cp=j.sync(a,kind,cutoff,full=True)
@@ -102,7 +105,7 @@ def _collect_sources(sources,cutoffs,transport_for,page_size):
                 coverage.append({'source_id':rid,'kind':kind,'cutoff':cutoff,
                     'coverage':cov['quality'],'gaps':sorted(cov['gaps']),'anchor':cp['anchor']})
             require(a.head()==j.checkpoint(rid,'commit')['anchor'],'main drift across scopes')
-            require(a.guard()['payload']['full_name']==s['locator'],'locator drift')
+            require(a.guard()['payload']==metadata,'metadata drift')
     finally:
         j.close()
     return facts,coverage

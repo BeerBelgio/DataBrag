@@ -124,3 +124,44 @@ class BindingTest(unittest.TestCase):
         go=encode(dict(operation='FC08-SYNTHETIC-WRITER-TRIAL',ref=REF,workflow_sha='a'*40,run_id='1',transitions=[]))
         with patch.dict(os.environ,{},clear=True),self.assertRaises(Blocked):
             trial(go,sha(go),b'','b'*64,None,None,token_provider=lambda:self.fail('credential access'))
+
+    def test_github_binding_with_isolated_transport(self):
+        import subprocess
+        import fc08_github_writer as gh
+        from test_operational_snapshot import reg,config,run,T3
+        from snapshot_output import git
+        m=MultiMock();cuts={'101':T2,'102':T3}
+        r,a=config(m,cuts);seed=run(m,r,a,cuts)
+        path=Path(__file__).resolve().parent
+        env={'GITHUB_WORKFLOW_REF':gh.WORKFLOW,'GITHUB_EVENT_NAME':'workflow_dispatch','GITHUB_REF':'refs/heads/main',
+             'GITHUB_WORKFLOW_SHA':'a'*40,'GITHUB_SHA':'a'*40,'GITHUB_REPOSITORY':'BeerBelgio/DataBrag',
+             'GITHUB_RUN_ID':'1','GITHUB_RUN_ATTEMPT':'1'}
+        with tempfile.TemporaryDirectory() as td,patch.dict(os.environ,env,clear=True):
+            remote=Path(td)/'sink.git'
+            git(path,'init','--bare',str(remote))
+            native=subprocess.run
+            calls=[]
+            def wire(cmd,**kw):
+                if gh.URL in cmd:
+                    calls.append(cmd)
+                    self.assertIn('http.followRedirects=false',cmd)
+                    self.assertNotIn('fictional',' '.join(cmd))
+                    self.assertEqual(kw['env']['GIT_ALLOW_PROTOCOL'],'https')
+                    kw['env']=dict(kw['env'],GIT_ALLOW_PROTOCOL='file',GIT_CONFIG_COUNT='0')
+                    cmd=[str(remote) if x==gh.URL else x for x in cmd]
+                return native(cmd,**kw)
+            def attempt(raw,parent=None,previous=None):
+                pin=sha(raw)
+                go=encode(dict(operation='FC08-SYNTHETIC-WRITER-TRIAL',ref=gh.REF,workflow_sha='a'*40,
+                               run_id='1',transitions=[[parent,previous,pin]]))
+                with patch('subprocess.run',side_effect=wire):
+                    return gh.trial(go,sha(go),raw,pin,parent,previous,token_provider=lambda:'fictional')
+            self.assertEqual(attempt(seed),'UPDATED')
+            oid=git(remote,'rev-parse',gh.REF).decode().strip()
+            self.assertEqual(attempt(seed,oid,sha(seed)),'NOOP')
+            with self.assertRaises(Blocked):attempt(seed)
+            with self.assertRaises(Blocked):attempt(b'{}',oid,sha(seed))
+            self.assertEqual(git(remote,'show',oid+':snapshots/current.json'),seed)
+            self.assertEqual(git(remote,'rev-parse',gh.REF).decode().strip(),oid)
+            self.assertFalse(any('refs/heads/snapshot-output' in ' '.join(cmd) for cmd in calls))
+            self.assertEqual(len([cmd for cmd in calls if 'push' in cmd]),1)
