@@ -35,6 +35,56 @@ class ReadOnlyPilot(PilotRest):
         require(self.list_requests[path]<=30, 'FC08 endpoint budget')
 
 
+class _ObservedPilot(ReadOnlyPilot):
+    """Emit only allowlisted scalar measurements. A callback error stops the session."""
+    def __init__(self, *args, observer, source_id, **kwargs):
+        self._observer = observer
+        self._source_id = source_id
+        self._responses = 0
+        super().__init__(*args, **kwargs)
+
+    def _https(self, target, headers):
+        # Count wire responses before PilotRest checks status, headers and reserves.
+        from transport import Wire
+        result = super()._https(target, headers)
+        if isinstance(result, Wire):
+            self._responses += 1
+        return result
+
+    def _emit(self, phase):
+        values = dict(attempts=self.requests, responses=self._responses, budget=self.budget)
+        for label, quota in [('initial', self.initial_quota), ('last', self.quota)]:
+            for field in ('limit', 'remaining', 'reset'):
+                values[label+'_'+field] = quota[field] if quota is not None else None
+        diagnostics = self.quota_diagnostics()
+        for field in ('reason', 'allowance', 'protected_floor', 'effective_reset'):
+            values[field] = diagnostics[field]
+        values.update(diagnostics['drift'])
+        try:
+            self._observer(phase, source_id=self._source_id, **values)
+        except BaseException:
+            self.stopped = True
+            raise
+
+    def _measure(self, call, *args):
+        require(not self.stopped, 'pilot stopped')
+        self._emit('request_pending')
+        try:
+            result = call(*args)
+        except BaseException:
+            self.stopped = True
+            self._emit('request_failed')
+            raise
+        self._emit('request_finished')
+        return result
+
+    def preflight(self):
+        return self._measure(super().preflight)
+
+    def get(self, path, q):
+        return self._measure(super().get, path, q)
+
+
 def inputs(raw, pin):
     b = parse(raw,pin)
     fields(b,'policy sources catalog projects activities values baseline_id observed_at source_cutoffs authority')
@@ -147,7 +197,7 @@ def admission(binding, pin, facts, coverage, *, delta_raw=None, delta_pin=None):
     return encode(_validate(doc,False,POLICY))
 
 
-def acquire_once(binding, binding_pin, go_raw, trusted_go_pin, *, code_head, token, custody, delta_raw=None):
+def acquire_once(binding, binding_pin, go_raw, trusted_go_pin, *, code_head, token, custody, delta_raw=None, observer=None):
     """Trusted launcher verifies the running checkout and supplies its head and owner decision
     pin out of band. custody is the protected persistent directory for every launch.
     """
@@ -173,11 +223,28 @@ def acquire_once(binding, binding_pin, go_raw, trusted_go_pin, *, code_head, tok
     # Exclusive durable claim before credential access, including failed attempts.
     with (folder/(trusted_go_pin+'.used')).open('xb') as claim:
         claim.write(trusted_go_pin.encode());claim.flush();os.fsync(claim.fileno())
+    active_source = None
+    if observer is not None:
+        observer('claimed')
     def start(s):
+        nonlocal active_source
         require(datetime.now(timezone.utc)<instant(go['expires_at']),'GO expired')
-        pilot=ReadOnlyPilot(s['locator'],budget=50,api_version='2022-11-28',live=True,approved=True,token=token)
+        options = dict(budget=50,api_version='2022-11-28',live=True,approved=True,token=token)
+        if observer is None:
+            pilot = ReadOnlyPilot(s['locator'], **options)
+        else:
+            if active_source is not None:
+                observer('source_complete', source_id=active_source)
+            active_source = s['id']
+            observer('source_started', source_id=active_source)
+            pilot = _ObservedPilot(s['locator'], observer=observer, source_id=active_source, **options)
         pilot.preflight()
         return pilot
     facts,coverage=_collect_sources(b['sources'],go['cutoffs'],start,100,public_main_only=True)
     require(datetime.now(timezone.utc)<instant(go['expires_at']),'GO expired during collection')
-    return admission(binding,binding_pin,facts,coverage,delta_raw=delta_raw,delta_pin=go['delta_sha256'])
+    if observer is not None:
+        observer('source_complete', source_id=active_source)
+    raw = admission(binding,binding_pin,facts,coverage,delta_raw=delta_raw,delta_pin=go['delta_sha256'])
+    if observer is not None:
+        observer('acquisition_complete')
+    return raw

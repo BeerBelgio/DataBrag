@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   qualify:
-    if: github.event.pull_request.draft && (github.head_ref == 'fc08/snapshot-provider-synthetic' || github.head_ref == 'fc08/credential-compatibility') && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.draft && (github.head_ref == 'fc08/snapshot-provider-synthetic' || github.head_ref == 'fc08/credential-compatibility' || github.head_ref == 'fc08/safety-auditability') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -15,6 +15,12 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Verify exact PR head
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          echo "FC08_EXACT_HEAD=$EXPECTED_HEAD"
       - name: New provider tests
         run: python3 -B -m unittest -v test_snapshot_provider
       - name: Acquire validate aggregate snapshot
@@ -32,3 +38,15 @@ jobs:
         run: python3 -B -m unittest -v test_fc08_binding test_fc08_writer_trial
       - name: Credential compatibility (fictional inputs, offline)
         run: python3 -B -m unittest -v test_fc08_credentials
+      - name: Audit, PilotRest and quota contract (fictional inputs, offline)
+        if: github.head_ref == 'fc08/safety-auditability'
+        run: |
+          python3 -B - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.loadTestsFromNames(
+              ["test_fc08_audit", "test_pilot", "test_quota_contract"])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or result.testsRun != 41:
+              raise SystemExit("FC08_AUDIT_QUALIFICATION_FAILED")
+          print("FC08_AUDIT_41_NO_SKIPS")
+          PY
