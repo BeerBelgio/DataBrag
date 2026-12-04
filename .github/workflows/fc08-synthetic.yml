@@ -26,3 +26,5 @@ jobs:
           (cd fixtures && sha256sum -c fc08-snapshot.sha256)
           sha256sum "$RUNNER_TEMP/fc08-snapshot.json"
           echo "FC08_CANONICAL_FIXTURE_MATCH"
+      - name: Operational delta synthetic multi-source and Git CAS
+        run: python3 -B -m unittest -v test_operational_snapshot
