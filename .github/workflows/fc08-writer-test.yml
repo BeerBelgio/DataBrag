@@ -1,0 +1,34 @@
+name: FC08 isolated synthetic writer trial
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  plan:
+    if: github.repository == 'BeerBelgio/DataBrag' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -B fc08_writer_trial.py plan >> "$GITHUB_STEP_SUMMARY"
+  trial:
+    needs: plan
+    environment: fc08-writer-owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the owner pin and exercise only the synthetic ref
+        env:
+          FC08_OWNER_GO_SHA256: ${{ secrets.FC08_OWNER_GO_SHA256 }}
+          FC08_JOB_TOKEN: ${{ github.token }}
+        run: python3 -B fc08_writer_trial.py execute >> "$GITHUB_STEP_SUMMARY"

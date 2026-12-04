@@ -1,0 +1,32 @@
+name: FC08 synthetic snapshot provider
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.event.pull_request.draft && github.head_ref == 'fc08/snapshot-provider-synthetic' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: New provider tests
+        run: python3 -B -m unittest -v test_snapshot_provider
+      - name: Acquire validate aggregate snapshot
+        run: |
+          python3 -B snapshot_provider.py --output "$RUNNER_TEMP/fc08-snapshot.json"
+          python3 -B snapshot_provider.py --output "$RUNNER_TEMP/fc08-repeat.json"
+          cmp "$RUNNER_TEMP/fc08-snapshot.json" "$RUNNER_TEMP/fc08-repeat.json"
+          cmp fixtures/fc08-snapshot.json "$RUNNER_TEMP/fc08-snapshot.json"
+          (cd fixtures && sha256sum -c fc08-snapshot.sha256)
+          sha256sum "$RUNNER_TEMP/fc08-snapshot.json"
+          echo "FC08_CANONICAL_FIXTURE_MATCH"
+      - name: Operational delta synthetic multi-source and Git CAS
+        run: python3 -B -m unittest -v test_operational_snapshot
+      - name: Operational admission and writer launcher (fictional inputs, offline)
+        run: python3 -B -m unittest -v test_fc08_binding test_fc08_writer_trial
