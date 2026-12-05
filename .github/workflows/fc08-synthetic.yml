@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   qualify:
-    if: github.event.pull_request.draft && (github.head_ref == 'fc08/snapshot-provider-synthetic' || github.head_ref == 'fc08/credential-compatibility' || github.head_ref == 'fc08/safety-auditability') && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.draft && (github.head_ref == 'fc08/snapshot-provider-synthetic' || github.head_ref == 'fc08/credential-compatibility' || github.head_ref == 'fc08/safety-auditability' || github.head_ref == 'fc08/production-publication') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -39,7 +39,7 @@ jobs:
       - name: Credential compatibility (fictional inputs, offline)
         run: python3 -B -m unittest -v test_fc08_credentials
       - name: Audit, PilotRest and quota contract (fictional inputs, offline)
-        if: github.head_ref == 'fc08/safety-auditability'
+        if: github.head_ref == 'fc08/safety-auditability' || github.head_ref == 'fc08/production-publication'
         run: |
           python3 -B - <<'PY'
           import unittest
@@ -49,4 +49,16 @@ jobs:
           if not result.wasSuccessful() or result.skipped or result.testsRun != 41:
               raise SystemExit("FC08_AUDIT_QUALIFICATION_FAILED")
           print("FC08_AUDIT_41_NO_SKIPS")
+          PY
+      - name: First publication adapter (fictional inputs, isolated Git)
+        if: github.head_ref == 'fc08/production-publication'
+        run: |
+          python3 -B - <<'PY'
+          import unittest
+          from test_fc08_publish import FirstPublication
+          suite = unittest.defaultTestLoader.loadTestsFromTestCase(FirstPublication)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or result.testsRun != 8:
+              raise SystemExit("FC08_PUBLICATION_QUALIFICATION_FAILED")
+          print("FC08_PUBLICATION_8_NO_SKIPS")
           PY
