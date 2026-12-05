@@ -49,7 +49,7 @@ def _authorized_write(go_bytes,owner_pin,candidate,candidate_pin,previous_head,p
     require([previous_head,previous_pin,candidate_pin] in go['transitions'],'transition not approved')
     require(previous_head is None or re.fullmatch('[0-9a-f]{40}',previous_head),'expected head')
     decoder(candidate,candidate_pin)
-    with workspace(token_provider) as (work,run):
+    with workspace(token_provider, production=branch==PRODUCTION_REF) as (work,run):
         writer=_Writer(branch,run,decoder,semantics)
         oid=writer.prepare(work,URL,previous_head,previous_pin,candidate,candidate_pin)
         return writer.publish(work,URL,previous_head,oid,previous_pin,candidate,candidate_pin)
@@ -60,18 +60,20 @@ class RefRejected(Blocked):
 
 
 @contextmanager
-def workspace(token_provider, before_push=None):
+def workspace(token_provider, before_push=None, *, production=False):
     token=token_provider()
     # Treat GitHub credentials as opaque printable ASCII, not a token format.
     require(isinstance(token,str) and bool(token) and all(33 <= ord(c) <= 126 for c in token),
             'test credential')
+    name, email = (('FC08 publication', 'publication@example.invalid') if production
+                   else ('FC08 synthetic', 'synthetic@example.invalid'))
     auth=base64.b64encode(('x-access-token:'+token).encode()).decode()
     with tempfile.TemporaryDirectory(prefix='fc08-writer-') as tmp:
         work=Path(tmp)
         env={'HOME':tmp,'PATH':'/usr/bin:/bin','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':os.devnull,
-             'GIT_TERMINAL_PROMPT':'0','GIT_ALLOW_PROTOCOL':'https','GIT_AUTHOR_NAME':'FC08 synthetic',
-             'GIT_AUTHOR_EMAIL':'synthetic@example.invalid','GIT_COMMITTER_NAME':'FC08 synthetic',
-             'GIT_COMMITTER_EMAIL':'synthetic@example.invalid','GIT_CONFIG_COUNT':'1',
+             'GIT_TERMINAL_PROMPT':'0','GIT_ALLOW_PROTOCOL':'https','GIT_AUTHOR_NAME':name,
+             'GIT_AUTHOR_EMAIL':email,'GIT_COMMITTER_NAME':name,
+             'GIT_COMMITTER_EMAIL':email,'GIT_CONFIG_COUNT':'1',
              'GIT_CONFIG_KEY_0':'http.https://github.com/BeerBelgio/DataBrag.git.extraHeader',
              'GIT_CONFIG_VALUE_0':'Authorization: Basic '+auth}
         def run(cwd,*args,data=None):
