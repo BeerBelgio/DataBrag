@@ -1,0 +1,54 @@
+name: FC08 first approved publication
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  plan:
+    if: github.repository == 'BeerBelgio/DataBrag' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.actor == 'BeerBelgio' && github.triggering_actor == 'BeerBelgio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B fc08_publish.py plan >> "$GITHUB_STEP_SUMMARY"
+  publish:
+    needs: plan
+    if: github.repository == 'BeerBelgio/DataBrag' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.actor == 'BeerBelgio' && github.triggering_actor == 'BeerBelgio'
+    environment: fc08-publication-owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: First approved exact publication
+        env:
+          FC08_PUBLICATION_GO_SHA256: ${{ secrets.FC08_PUBLICATION_GO_SHA256 }}
+          FC08_PUBLICATION_PAYLOAD_B64: ${{ secrets.FC08_PUBLICATION_PAYLOAD_B64 }}
+          FC08_JOB_TOKEN: ${{ github.token }}
+        run: python3 -B fc08_publish.py execute >> "$GITHUB_STEP_SUMMARY"
+  postcheck:
+    needs: publish
+    if: github.repository == 'BeerBelgio/DataBrag' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.actor == 'BeerBelgio' && github.triggering_actor == 'BeerBelgio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B fc08_publish.py postcheck >> "$GITHUB_STEP_SUMMARY"
