@@ -1,5 +1,8 @@
 # FC08 Snapshot Provider — synthetic candidate
 
+> Historical qualification record: the original synthetic scope, proposal language and exclusions below are preserved as evidence of that stage, not as current operational status. See [FC08-PRODUCTION.md](FC08-PRODUCTION.md) for the accepted FC08 status. No fresh authority is implied.
+
+
 Status: development only. No C0 scope expansion, real acquisition, scheduler, public real snapshot or remote writer. Original 0.8.0 engine, Chronicle 0.2, B1/B2 and historical evidence untouched. The DES-specific adapter is deliberately separate from the generic engine. The prior B2 format embeds fixed private authority and historical role references; Chronicle 0.2 is an observation/correction stream without qualified aggregate fields. Neither is the minimal directly consumable aggregate snapshot. This is a new narrow **databrag-snapshot/0.1** candidate, not a replacement for either format. No DiGEST code here.
 
 ## Consumer contract

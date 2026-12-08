@@ -31,7 +31,8 @@ class Archive080(unittest.TestCase):
                                       destination=Path(parent) / 'restored', source_root=ROOT)
 
     def test_explicit_version_and_schema(self):
-        self.assertEqual((ROOT/'VERSION').read_text().strip(), '0.8.0')
+        # Distribution version advances; the archive engine and wire format do not.
+        self.assertEqual((ROOT/'VERSION').read_text().strip(), '0.9.0')
         self.assertEqual(a.ENGINE, '0.8.0')
         self.assertEqual(a.READ_ENGINES, ('0.6.0', '0.7.0', '0.7.1', '0.8.0'))
         self.assertEqual(a.SCHEMA, 'private-journal-archive/0.2')

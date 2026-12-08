@@ -1,5 +1,8 @@
 # FC08 Operational Readiness — synthetic delta
 
+> Historical qualification record: the original synthetic scope, proposal language and exclusions below are preserved as evidence of that stage, not as current operational status. See [FC08-PRODUCTION.md](FC08-PRODUCTION.md) for the accepted FC08 status. No fresh authority is implied.
+
+
 Base accepted head: dcc5746f0e18e700efab6a215099becbe17019f9. No change to 0.1 wire fields, original fixture, original provider or archive/Chronicle. New operational seam generalizes source cardinality, per-source cutoff and strict scope identity; fixed original decoder is intentionally still fixture-specific. DiGEST must accept the same shape with variable source count and independently approved scope; no consumer implementation here.
 
 ## Authority request (PROPOSED / NOT AUTHORIZED)

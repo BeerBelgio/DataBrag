@@ -1,5 +1,8 @@
 # Consumer interface — Chronicle snapshots
 
+> This is the separate Chronicle reader (chronicle-projection/0.2), not the FC08 aggregate consumer. Its original evidence remains unchanged. See [FC08-PRODUCTION.md](FC08-PRODUCTION.md) for the accepted FC08 status. No fresh authority is implied.
+
+
 Contract introduced in 0.6.0 CANDIDATE; unchanged in 0.8.0 CANDIDATE. The independent consumer contract is `chronicle-projection/0.2`, using UTF-8 NDJSON plus a JSON manifest. `consumer.py` uses only the Python standard library; it does not import the acquisition engine, SQLite or Git. Other languages can implement the same contract. No HTTP server or automatic synchronization is included.
 
 ```python
