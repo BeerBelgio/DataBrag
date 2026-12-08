@@ -1,5 +1,8 @@
 # Real Acquisition — first bounded pilot
 
+> Historical B03/B04/B05 evidence is preserved below; the subsequent FC08 acquisition does not extend the earlier pilot. See [FC08-PRODUCTION.md](FC08-PRODUCTION.md) for the accepted FC08 status. No fresh authority is implied.
+
+
 **Historical evidence on 0.7.1 CANDIDATE · B03-LIVE-02, B04-A-LIVE-01, B04-B-LIVE-01, B05 and B05-CONSUMER-01 completed · further live execution and T1 promotion NOT_AUTHORIZED.**
 
 `pilot.py` is an optional validation harness, not an automatic collector, a CLI or a migration. It is tested with fictional responses. The core transport and journal are unchanged. Use only `PilotRest` for this first live pilot; the low-level `Rest` remains available but is not the approved pilot path.

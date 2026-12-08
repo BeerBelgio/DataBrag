@@ -1,5 +1,8 @@
 # SQLite restore runtime compatibility — offline candidate
 
+> The historical 0.8.0 native matrix below remains valid at its exact tested pin. No new native matrix or generalized portability claim is made. See [FC08-PRODUCTION.md](FC08-PRODUCTION.md) for the accepted FC08 status. No fresh authority is implied.
+
+
 The restored database is published as a standalone SQLite file in DELETE journaling mode. Only the private staging path uses this mode. Existing Journal/Memory runtime behavior remains WAL; opening a restored file through Journal enables WAL as before. DELETE is an SQLite journaling policy, not deletion of data.
 
 The restore still validates the trusted manifest and all logical rows in memory. It exclusively creates a 0600 staging file in the newly reserved 0700 destination directory; the staging connection verifies DELETE and FULL synchronous, backs up the validated memory database, and checks logical equality with the expected re-export. After closing, it rejects WAL, SHM and rollback journal sidecars (including symlinks), reopens using SQLite URI mode=ro without invoking the normal WAL-configuring Journal, repeats archive validation (schema, integrity_check, foreign_key_check, logical rows), closes and again rejects sidecars. It then writes the original restore receipt and renames the stage to the final name. No manual sidecar deletion or unsafe immutable/read-without-WAL shortcut. Exceptions clean only the newly reserved directory; existing destinations remain protected. Cooperative private local filesystem assumption is unchanged.

@@ -1,6 +1,6 @@
 # Development Chronicle — private archive
 
-0.8.0 CANDIDATE. Format `private-journal-archive/0.2` preserves the logical rows and row IDs of the eight current journal tables, including observations, evidence, coverage, approvals, corrections and checkpoints. It also preserves the overlap configuration in the manifest. This is a private, unencrypted export, not the minimized consumer projection.
+Source distribution 0.9.0 retains the 0.8.0 archive engine unchanged. Format `private-journal-archive/0.2` preserves the logical rows and row IDs of the eight current journal tables, including observations, evidence, coverage, approvals, corrections and checkpoints. It also preserves the overlap configuration in the manifest. This is a private, unencrypted export, not the minimized consumer projection.
 
 ```python
 import hashlib

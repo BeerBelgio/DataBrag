@@ -22,6 +22,6 @@ No rights to user data, real acquisition records or private archives are granted
 
 ## External components and status
 
-Experimental source developed in successive offline prototype iterations, with fictional test fixtures. No application-specific original code or private integration tests are included in this candidate. No third-party Python packages are imported; Python, SQLite, Git and their standard components remain subject to their own licenses. No source from those projects is bundled. Git and Python are external prerequisites.
+Experimental source developed in successive prototype iterations, with fictional test fixtures and a separately qualified DES-specific FC08 snapshot path. Private integration kits, private runtime configuration and private acquisition records are not included. The exact owner-approved public snapshot is separate from the source distribution; see [FC08-PRODUCTION.md](FC08-PRODUCTION.md). No third-party Python packages are imported; Python, SQLite, Git and their standard components remain subject to their own licenses. No source from those projects is bundled. Git and Python are external prerequisites.
 
 The license does not constitute a security certification, production release, or approval of public repository visibility or live acquisition. The owner separately approved and set repository visibility to public on 2026-11-30. Neither visibility nor the license authorizes further live acquisition or disclosure of private runtime artifacts.
