@@ -29,7 +29,14 @@ jobs:
           git -C "$RUNNER_TEMP/accepted-seed" -c http.followRedirects=false fetch --depth=1 --no-tags https://github.com/BeerBelgio/DataBrag.git 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
           git -C "$RUNNER_TEMP/accepted-seed" show FETCH_HEAD:snapshots/current.json > "$RUNNER_TEMP/seed.json"
           printf '%s  %s\n' c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079 "$RUNNER_TEMP/seed.json" | sha256sum -c -
-          RECOVERY_SEED_FILE="$RUNNER_TEMP/seed.json" python3 -B -m unittest -v test_recovery_operational test_recovery_standing test_recovery_workflow test_recovery_merges_boundary
+          git init --bare "$RUNNER_TEMP/accepted-checkpoint"
+          git -C "$RUNNER_TEMP/accepted-checkpoint" -c http.followRedirects=false fetch --depth=1 --no-tags https://github.com/BeerBelgio/DataBrag.git 75d24d6563b25b55db3a320e163ac32601b125f8
+          test "$(git -C "$RUNNER_TEMP/accepted-checkpoint" rev-parse FETCH_HEAD^{tree})" = 1e091fd8488f71a51c39d5779bf97d94476f996d
+          mkdir -p "$RUNNER_TEMP/real-checkpoint/snapshots"
+          for name in checkpoint.json snapshots/current.json; do
+            git -C "$RUNNER_TEMP/accepted-checkpoint" show "FETCH_HEAD:$name" > "$RUNNER_TEMP/real-checkpoint/$name"
+          done
+          RECOVERY_CHECKPOINT_DIR="$RUNNER_TEMP/real-checkpoint" RECOVERY_SEED_FILE="$RUNNER_TEMP/seed.json" python3 -B -m unittest -v test_recovery_operational test_recovery_standing test_recovery_workflow test_recovery_merges_boundary
       - name: Read-only FIX02 repository identity probe
         if: github.head_ref == 'echo/recovery-fix02'
         env:

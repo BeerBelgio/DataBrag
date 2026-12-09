@@ -1,7 +1,7 @@
 e8ff7ba9af826f996316a8a7dd5f3361922b33a3cbccb79697cf1cde6bc2ec42  ./.github/workflows/fc08-publish.yml
 a2bdb1ee72c6d1a8e8b36415bf6d204488b5faff1d7cb2242559eee007200784  ./.github/workflows/fc08-synthetic.yml
 60be0134b87dc9eebfae0e75c95ddf1b632b485904f0be0e5bdd4bec0bca306d  ./.github/workflows/fc08-writer-test.yml
-078056807898d1f732cc8d2b46d7b7efde32f6c7a524538804b105ae594e0093  ./.github/workflows/operational-recovery.yml
+54b22bdb01a5d6fc952a9636fd9a72cc3a0ff45f3e2e5585c95a67a3bb818fd6  ./.github/workflows/operational-recovery.yml
 b786bc705321bb3ad198b26c6fd01ed1d2cac82091ef9df5b4939af619a9770d  ./.github/workflows/recovery-intake.yml
 5b59b4fe1c6b4eb11c20fc35814e832bcc516f98de4750089a5214d595953155  ./.gitignore
 9392954863e291dce8fc41c9e17da849b5c4718044db86e77120de88fdfe171e  ./CHRONICLE.md
@@ -85,4 +85,4 @@ cd93ddc30e19066bc68508a94d239f2d1c562acfb9d4a80fd08a7edd64a5e706  ./test_recover
 d16462379081bddfba381611fa35e38743a6cff92f67bf526134a26d26a60d0b  ./test_snapshot_provider.py
 abac94838f08eb2a3a323b84ee940be38a8bfea0214b1687013f382ddb2986de  ./test_sqlite_runtime_compat.py
 9875f58d56326e2f04b0eb29e1d76cd227e9085258f4580921644b7de987a406  ./transport.py
-68b0a3c92d7e8eba147a1a88cd3bf21a7e22f7fcb5be867067b44e14d3ad19e3  ./test_recovery_merges_boundary.py
+bd907beebbf66d948c8ed8b716c0892443e8650a3dc747859b015b6e8841e945  ./test_recovery_merges_boundary.py
