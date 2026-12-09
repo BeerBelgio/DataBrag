@@ -211,7 +211,7 @@ class KeyScopedGrant(unittest.TestCase):
 
     def test_keyless_signature_routes_and_mixed_grants_fail_closed(self):
         for sources in ({INDEX:['commit']}, {INDEX:['pages']}, {INDEX:['collaboration']},
-                        {'1478953693':['merge'], INDEX:['release','commit']},
+                        {'1478953693':['merge'], INDEX:['commit','release']},
                         {INDEX:['pages','release']}, {INDEX:['collaboration','release']}):
             with self.subTest(sources=sources):
                 with self.assertRaisesRegex(Blocked, 'signing keys required'):
