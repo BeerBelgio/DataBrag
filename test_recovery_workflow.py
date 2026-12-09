@@ -60,7 +60,14 @@ class Evidence(unittest.TestCase):
 
     def test_merge_independent_binding(self):
         args, data = merge_inputs()
-        self.assertEqual(self.assert_merge(args, data)['execution'], 'OWNER_DELEGATED')
+        qualified = self.assert_merge(args, data)
+        self.assertEqual(qualified['execution'], 'OWNER_DELEGATED')
+        self.assertEqual((qualified['probe']['run'], qualified['probe']['job'],
+                          qualified['probe']['run_started_at'], qualified['probe']['completed_at']),
+                         (21, 22, START, END))
+        self.assertEqual((qualified['document_ci']['run'], qualified['document_ci']['job'],
+                          qualified['document_ci']['head'], qualified['document_ci']['completed_at']),
+                         (31, 32, C, END))
         for index, key, wrong in ((0, 'merged_by', {'id': 42}), (1, 'parents', [{'sha': C}]),
                                   (2, 'base', '1'*40), (2, 'credit_authorized', True),
                                   (2, 'manifest_sha256', '1'*64), (3, 'run_attempt', 2),
@@ -179,7 +186,7 @@ class Successive(unittest.TestCase):
                                created_at=at,
                                referenced_workflows=[dict(path='BeerBelgio/Digital-EcoSystem/'+SOURCE_CODE+'@'+B, sha=B)])
         job = dict(id=proof_job, name='notify / Record original release event', head_sha=target,
-                   run_id=proof_run, conclusion='success')
+                   run_id=proof_run, conclusion='success', started_at=at, completed_at=at)
         self.release_jobs[proof_job] = (source_workflow, job, encode(original).decode().strip())
         self.events.append(dict(type='ReleaseEvent', actor={'id':actor}, id=str(native+400),
                                 repo={'id':int(INDEX)}, payload=dict(action='published', release=candidate)))
@@ -194,14 +201,22 @@ class Successive(unittest.TestCase):
         first, raw, state = self.turn(LATER, notice('2', 'release'))
         for metric, delta in [('RELEASES', 1), ('BUILDS', 1), ('COMMITS', 0)]:
             self.assertEqual(json.loads(raw)['metrics'][metric]['value'], HISTORY[metric] + delta)
-        self.assertEqual(len(state['workflow_evidence']['decisions']), 1)
-        self.events.clear()  # The first publication remains qualified after original feed retention.
+        archived = state['workflow_evidence']['decisions']
+        self.assertEqual(len(archived), 1)
+        proof = next(iter(archived.values()))['release']['source']
+        self.assertEqual((proof['github']['head'], proof['github']['job'], proof['github']['completed_at'],
+                          proof['reusable_sha']), (C, 902, LATER, B))
+        self.assertEqual(json.loads(proof['receipt'])['target'], C)
+        # Both the event and live run/job evidence expire before a fresh runner restores the checkpoint.
+        self.events.clear()
+        self.release_jobs.clear()
         self.peer.add(D)
         self.publication(3, D, at=AT2)
         fresh = self.workspace('independent')
         second, raw, state = self.turn(AT2, use=fresh)
         self.assertNotEqual(first, second)
         self.assertEqual(json.loads(raw)['metrics']['RELEASES']['value'], HISTORY['RELEASES'] + 2)
+        self.assertTrue(archived.items() <= state['workflow_evidence']['decisions'].items())
         self.assertEqual(self.turn(AT2, notice('3', 'release'), use=fresh)[0], second)
         with self.assertRaisesRegex(Blocked, 'revoked'):
             shadow_cycle(fresh, self.seed, self.a, self.pin, self.peer.rest(), None, self.catalog, AT2)

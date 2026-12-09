@@ -169,6 +169,14 @@ def collaboration(pr, declared=None):
     return dict(execution=execution, accepted_by_owner=integrated)
 
 
+def observed_job(run, job):
+    """Keep the qualified GitHub fields even after run and job retention."""
+    return dict(run=run['id'], workflow=run['path'], event=run['event'],
+                attempt=run['run_attempt'], head=run['head_sha'],
+                job=job['id'], result=job['conclusion'],
+                started_at=job['started_at'], completed_at=job['completed_at'])
+
+
 def merge_qualification(pr, commit, receipt, run, job, ci, *, activation, main, reaches_main, read_blob):
     """Reconcile original AG03 evidence against independent REST and Git objects."""
     fields(receipt, RECEIPT_KEYS)
@@ -202,13 +210,18 @@ def merge_qualification(pr, commit, receipt, run, job, ci, *, activation, main, 
         and run['conclusion'] == job['conclusion'] == 'success' and job['name'] == 'probe'
         and instant(activation['at']) < instant(run['run_started_at']) <= instant(job['started_at'])
         <= instant(job['completed_at']) < merge_time
-        and any(c['path'] == DOCUMENT_CI and c['head_sha'] == head and c['event'] == 'pull_request'
-                and c['conclusion'] == 'success' and c['run_attempt'] == 1
-                and any(instant(activation['at']) < instant(j['started_at']) <= instant(j['completed_at']) < merge_time
-                        and j['name'] == 'validate' and j['conclusion'] == 'success' and j['head_sha'] == head
-                        and j['run_id'] == c['id'] for j in c['jobs']) for c in ci)
     ):
         return None
+    document_jobs = [(c, j) for c in ci
+                     if c['path'] == DOCUMENT_CI and c['head_sha'] == head
+                     and c['event'] == 'pull_request' and c['conclusion'] == 'success' and c['run_attempt'] == 1
+                     for j in c['jobs']
+                     if instant(activation['at']) < instant(j['started_at']) <= instant(j['completed_at']) < merge_time
+                     and j['name'] == 'validate' and j['conclusion'] == 'success' and j['head_sha'] == head
+                     and j['run_id'] == c['id']]
+    if not document_jobs:
+        return None
+    document_run, document_job = min(document_jobs, key=lambda pair: (pair[0]['id'], pair[1]['id']))
     files = {'policy': (base, POLICY), 'workflow': (base, PROBE), 'probe': (base, PROBE_SCRIPT),
              'verifier': (base, VERIFIER),
              'manifest': (head, f'SYSTEM/ATTRIBUTION/mandates/pr-{number}.json')}
@@ -225,7 +238,9 @@ def merge_qualification(pr, commit, receipt, run, job, ci, *, activation, main, 
             (role, tuple(declaration.get('executors', [])), declaration.get('collaboration')) not in legal):
         return None
     return dict(repository=DES, pr=native, number=number, merge=merged, base=base, head=head,
-                actor=OWNER, execution=role, run=run['id'], job=job['id'], at=pr['merged_at'])
+                actor=OWNER, execution=role, run=run['id'], job=job['id'], at=pr['merged_at'],
+                probe=dict(observed_job(run, job), run_started_at=run['run_started_at']),
+                document_ci=observed_job(document_run, document_job))
 
 
 def provenance_record(repo, row, pr, merge):
@@ -302,7 +317,9 @@ class GitHubProofs:
             expected = dict(repository=adapter.repo, actor=OWNER, release=row['id'], tag=row['tag_name'],
                             target=target, at=row['published_at'], run=run['id'])
             if receipt == expected:
-                matches.append(dict(run=run['id'], job=jobs[0]['id'], receipt=original))
+                matches.append(dict(run=run['id'], job=jobs[0]['id'], receipt=original,
+                                    github=observed_job(run, jobs[0]),
+                                    run_created_at=run['created_at'], reusable_sha=refs[0]['sha']))
         return matches[0] if len(matches) == 1 else None
 
     def pull(self, adapter, row, main, *, personal=None):

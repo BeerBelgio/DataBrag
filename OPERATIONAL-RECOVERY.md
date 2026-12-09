@@ -55,9 +55,13 @@ requires a migration boundary proof for each affected numerical metric.
   per-project collaboration flag. A verified owner contribution inside an
   external PR can refine EXTERNAL to MIXED. The project state only receives
   the boolean. There is no separate numerical collaboration counter.
-- The checkpoint keeps minimized original receipt records and trusted
-  references, separately from facts, reviews and decisions. Replay uses them
-  after bounded source retention; conflicting IDs or lineage stop a save.
+- The checkpoint keeps original receipt records and the minimally required
+  GitHub run/job metadata separately from facts, reviews and decisions. It
+  retains exact heads, results, timestamps and the source workflow revision
+  for releases, plus the independent document CI job for DES merges. GitHub
+  retention also applies to runs and checks. Replay can use the preserved
+  metadata after retention; references alone cannot recover expired evidence.
+  Conflicting IDs or lineage stop a save.
 
 The new evidence route remains disabled pending owner configuration. Actual
 cross-source job log access with the final runner token and actual configured
