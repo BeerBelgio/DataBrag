@@ -1,0 +1,121 @@
+"""GitHub-hosted entry point for the approved, initially paused route."""
+import base64
+import json
+import os
+from pathlib import Path
+import runpy
+from datetime import datetime, timezone
+
+from fc08_github_writer import URL
+from memory import require
+from operational_snapshot import catalog_from_des
+from recovery_git import GitFiles, github_workspace, sealed, unseal
+from recovery_operational import (ALLOWED, DES_REGISTRY_CANDIDATE, FC08_COMMIT, FC08_PIN, PROVIDER_ID,
+                                  SNAPSHOT, STATE_PATH, STORAGE, authority, prepare, read_state)
+from snapshot_provider import sha
+from transport import Rest
+
+WORKFLOW = 'BeerBelgio/DataBrag/.github/workflows/recovery-intake.yml@refs/heads/main'
+SEED_TREE = 'c3cb128b17044eaa07874ea02782e7c0f986bbf0'
+
+
+def context(event, env):
+    mode = env.get('RECOVERY_MODE')
+    require(mode in ('shadow', 'live') and (mode != 'live' or env.get('RECOVERY_ALLOW_LIVE') == 'yes') and
+            env.get('GITHUB_REPOSITORY_ID') == PROVIDER_ID and
+            env.get('GITHUB_REPOSITORY') == 'BeerBelgio/DataBrag' and
+            env.get('GITHUB_REF') == 'refs/heads/main' and env.get('GITHUB_WORKFLOW_REF') == WORKFLOW and
+            env.get('GITHUB_SHA') == env.get('GITHUB_WORKFLOW_SHA') == env.get('RECOVERY_DB_HEAD') and
+            env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch' and env.get('GITHUB_RUN_ATTEMPT') == '1',
+            'execution is paused or outside trusted main')
+    selected = event['inputs']
+    require(set(selected) == {'source', 'kind', 'native'}, 'notice fields')
+    sender = str(event['sender']['id'])
+    if selected == {'source': '', 'kind': '', 'native': ''}:
+        require(sender == '310602177', 'owner reconciliation required')
+        return None
+    require(sender == env.get('RECOVERY_INTAKE_SENDER_ID') and selected['source'] in ALLOWED and
+            selected['kind'] in ALLOWED[selected['source']], 'untrusted notice')
+    return selected
+
+
+def load_catalog(path, expected, git):
+    require(git(path, 'rev-parse', 'HEAD').decode().strip() == expected, 'catalog head drift')
+    # Import the canonical parser only after checkout of the independent DES pin.
+    from types import SimpleNamespace
+    ns = runpy.run_path(str(path / 'scripts/build_dashboard.py'))
+    return catalog_from_des(path, SimpleNamespace(**ns))
+
+
+def load_seed(work, url, git):
+    reader = GitFiles(work, url, git, 'refs/heads/snapshot-output', (SNAPSHOT,))
+    files = reader.read(FC08_COMMIT)
+    require(sha(files[SNAPSHOT]) == FC08_PIN and
+            reader.g('rev-parse', FC08_COMMIT + '^{tree}').decode().strip() == SEED_TREE, 'FC08 pin')
+    return files[SNAPSHOT]
+
+
+def shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at):
+    tip, files = storage.current()
+    candidate = prepare(files, seed, a, pin, transport, notice, catalog, at)
+    state = read_state(candidate)
+    head = storage.save(tip, candidate)
+    return head, candidate[SNAPSHOT], state
+
+
+def publish_successor(storage, output, storage_head, raw, state):
+    expected = state['public_head']
+    tip, files = output.current()
+    require(tip is not None, 'FC08 output ref missing')
+    if tip != expected:
+        # A previous attempt may have completed the push but not the receipt.
+        parents = [line.split()[1].decode() for line in
+                   output.g('cat-file', 'commit', tip).split(b'\n\n', 1)[0].splitlines()
+                   if line.startswith(b'parent ')]
+        require(files[SNAPSHOT] == raw and parents == [expected], 'snapshot head requires review')
+    else:
+        require(sha(files[SNAPSHOT]) == state['public_pin'], 'public last-good drift')
+        if files[SNAPSHOT] != raw:
+            require(storage.head() == storage_head, 'storage advanced before publication')
+            tip = output.save(expected, {SNAPSHOT: raw})
+    require(output.head() == tip, 'snapshot advanced before receipt')
+    recorded = dict(state, public_head=tip, public_pin=sha(raw))
+    result = {STATE_PATH: sealed(recorded), SNAPSHOT: raw}
+    return storage.save(storage_head, result)
+
+def main():
+    e = os.environ
+    notice = context(json.loads(Path(e['GITHUB_EVENT_PATH']).read_bytes()), e)
+    pin = e['RECOVERY_AUTHORITY_SHA256']
+    a = authority(base64.b64decode(e['RECOVERY_AUTHORITY_B64'], validate=True), pin)
+    at = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+    with github_workspace('BeerBelgio/DataBrag', e['GH_TOKEN']) as (work, url, git):
+        require(url == URL, 'provider locator')
+        storage = GitFiles(work, url, git, STORAGE, (STATE_PATH, SNAPSHOT))
+        catalog = load_catalog(Path(e['RECOVERY_DES_DIRECTORY']).resolve(), a['des_head'], git)
+        seed = load_seed(work, url, git)
+        transport = Rest([locator for locator, _ in DES_REGISTRY_CANDIDATE.values()],
+                         budget=180, api_version='2022-11-28', live=True, token=lambda: e['GH_TOKEN'],
+                         max_bytes=8 * 1024 * 1024, min_remaining=100)
+        head, raw, state = shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at)
+        if e['RECOVERY_MODE'] == 'live':
+            output = GitFiles(work, url, git, 'refs/heads/snapshot-output', (SNAPSHOT,))
+            head = publish_successor(storage, output, head, raw, state)
+        with github_workspace('BeerBelgio/DiGEST') as (rw, ru, rg):
+            renderer = GitFiles(rw, ru, rg, 'refs/heads/recovery-shadow',
+                                ('processed.json', 'spatophillium.svg'))
+            _, rendered = renderer.current()
+        observed = unseal(rendered['processed.json']) if rendered else {}
+        needs_dispatch = (observed.get('snapshot'), observed.get('authority')) != (state['snapshot'], pin)
+        # In live mode the profile job might need to resume after a completed render.
+        needs_dispatch = needs_dispatch or e['RECOVERY_MODE'] == 'live'
+        with open(e['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            print('notify=' + ('yes' if needs_dispatch else 'no'), file=stream)
+            print('commit=' + head, file=stream)
+            print('pin=' + state['snapshot'], file=stream)
+            print('authority=' + pin, file=stream)
+        print('Storage readback; HTTP requests:', transport.requests)
+
+
+if __name__ == '__main__':
+    main()

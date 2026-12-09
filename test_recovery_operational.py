@@ -1,0 +1,131 @@
+"""Exercise the hosted acquisition and writer code with an offline REST peer."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+from fixture import A, B, OLD, Mock, commit, pr
+from memory import Blocked
+from recovery_git import GitFiles, sealed
+from recovery_intake import context, publish_successor, shadow_cycle
+from recovery_operational import (ALLOWED, DES_REGISTRY_CANDIDATE, FC08_PIN, HISTORY, SNAPSHOT,
+                                  STATE_PATH, authority, read_state)
+from snapshot_output import git
+from snapshot_provider import encode, sha
+from transport import Rest, Wire
+
+AT = '2026-12-10T00:00:00Z'
+LATER = '2026-12-10T01:00:00Z'
+
+
+class Sources:
+    def __init__(self):
+        self.items = {}
+        for rid, (locator, _) in DES_REGISTRY_CANDIDATE.items():
+            repo = Mock()
+            repo.repo.update(id=int(rid), full_name=locator, private=False)
+            self.items[locator] = repo
+        self.des = self.items['BeerBelgio/Digital-EcoSystem']
+        self.des.prs = [pr(91, OLD, merged_at=OLD, merge_commit_sha=B, closed_at=OLD,
+                           state='closed', base={'ref':'main','sha':A})]
+
+    def exchange(self, target, headers):
+        u = urlsplit(target)
+        repo = '/'.join(u.path.split('/')[2:4])
+        args = {k: int(v[0]) if k in ('page','per_page') else v[0] for k, v in parse_qs(u.query).items()}
+        response = self.items[repo].get(u.path.replace('/repos/'+repo, '/repos/demo/project', 1), args)
+        return Wire(response.status, {'Content-Type':'application/json',
+                                      'Link':response.link.replace('/repos/demo/project','/repos/'+repo)},
+                    encode(response.body))
+
+    def rest(self):
+        return Rest(list(self.items), budget=180, api_version='2022-11-28', exchange=self.exchange)
+
+
+def approved(seed):
+    """Decisions are fixture inputs, specified independently from the collector."""
+    public = json.loads(seed)
+    scope = {name: dict(proof='5'*64, covered=[], represented=[]) for name in HISTORY}
+    for rid in ALLOWED:
+        scope['RELEASES']['represented'].append(sha(encode([rid, 'release', 'v1'])))
+        if 'run' in ALLOWED[rid]:
+            scope['BUILDS']['represented'].append(sha(encode([rid, 'run', A])))
+    scope['MERGES']['represented'] = [sha(encode(['1478953693','pr','91']))]
+    for b in scope.values():
+        b['represented'].sort()
+    local = dict(source='demo-project', kind='revision', native='fixture-revision', artifact='8'*64, dedup=None)
+    row = dict(source=local['source'], kind=local['kind'], native=local['native'], proof=local['artifact'],
+               group=sha(encode(['demo-project','revision','fixture-revision'])), status='candidate')
+    fact_pin = sha(encode(row))
+    scope['REVISIONS']['covered'] = [fact_pin]
+    doc = dict(schema='DES-RECOVERY/1', seed=FC08_PIN, des_head='a'*40,
+               frontier=dict.fromkeys(ALLOWED, B), bounds=scope, local=[local],
+               decisions=[dict(fact=fact_pin, disposition='ELIGIBLE', proof='9'*64)])
+    raw = encode(doc)
+    return authority(raw, sha(raw)), sha(raw), (public['projects'], ['fixture-task'])
+
+
+def bare(root, name):
+    out = root/name
+    out.mkdir()
+    git(out, 'init', '--bare', '--template=')
+    return out
+
+
+class Hosted(unittest.TestCase):
+    def setUp(self):
+        import os
+        self.seed = Path(os.environ['RECOVERY_SEED_FILE']).read_bytes()
+        self.a, self.pin, self.catalog = approved(self.seed)
+
+    def test_public_state_resumes_safe_cumulative_projection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            address = str(bare(root, 'storage'))
+            work = bare(root, 'work')
+            store = GitFiles(work, address, git, 'refs/heads/test', (STATE_PATH, SNAPSHOT))
+            fixture = Sources()
+            head, raw, state = shadow_cycle(store, self.seed, self.a, self.pin, fixture.rest(), None, self.catalog, AT)
+            doc = json.loads(raw)
+            self.assertEqual(len(doc['metrics']), 8)
+            self.assertEqual(doc['metrics']['REVISIONS']['value'], HISTORY['REVISIONS'] + 1)
+            self.assertEqual(doc['metrics']['MERGES']['delta'], 0)
+            for secret in (b'"author"', b'"message"', b'PR 91', b'demo","type', b'published_at'):
+                self.assertNotIn(secret, store.read(head)[STATE_PATH])
+
+            # Restore on a second empty workspace. Observe the later commit
+            # while leaving it uncredited until independently reviewed.
+            fresh = bare(root, 'fresh')
+            resumed = GitFiles(fresh, address, git, 'refs/heads/test', (STATE_PATH, SNAPSHOT))
+            fixture.des.advance()
+            fixture.des.prs = [pr(91, OLD, merged_at=OLD, merge_commit_sha=B, closed_at=OLD,
+                                  state='closed', base={'ref':'main','sha':A})]
+            from fixture import C
+            n = dict(source='1478953693', kind='commit', native=C)
+            next_head, next_raw, next_state = shadow_cycle(resumed, self.seed, self.a, self.pin, fixture.rest(), n,
+                                                          self.catalog, LATER)
+            self.assertNotEqual(next_head, head)
+            self.assertEqual(next_raw, raw)
+            self.assertEqual(next_state['scopes']['1478953693']['commit']['head'], C)
+            self.assertEqual(shadow_cycle(resumed, self.seed, self.a, self.pin, fixture.rest(), n,
+                                          self.catalog, LATER)[0], next_head)
+            self.assertEqual(resumed.current()[0], next_head)
+            corrupt = resumed.read(next_head)
+            state = read_state(corrupt)
+            state['local'][0]['title'] = 'unlisted value'
+            corrupt[STATE_PATH] = sealed(state)
+            with self.assertRaises(Blocked):
+                read_state(corrupt)
+
+    def test_standing_authority_cannot_come_from_event(self):
+        env = dict(RECOVERY_MODE='shadow', GITHUB_REPOSITORY_ID='1471968926', GITHUB_REPOSITORY='BeerBelgio/DataBrag',
+                   GITHUB_REF='refs/heads/main', GITHUB_WORKFLOW_REF='BeerBelgio/DataBrag/.github/workflows/recovery-intake.yml@refs/heads/main',
+                   GITHUB_SHA=A, GITHUB_WORKFLOW_SHA=A, RECOVERY_DB_HEAD=A, GITHUB_EVENT_NAME='workflow_dispatch',
+                   GITHUB_RUN_ATTEMPT='1', RECOVERY_INTAKE_SENDER_ID='511')
+        event = dict(sender={'id':511}, inputs=dict(source='1478953693', kind='commit', native=A))
+        self.assertEqual(context(event, env), event['inputs'])
+        with self.assertRaises(Blocked):
+            context(dict(event, sender={'id':512}), env)
+        with self.assertRaises(Blocked):
+            context(event, dict(env, RECOVERY_MODE='live'))

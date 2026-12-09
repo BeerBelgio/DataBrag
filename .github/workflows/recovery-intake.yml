@@ -1,0 +1,65 @@
+name: DataBrag operational recovery intake
+on:
+  workflow_dispatch:
+    inputs:
+      source: {type: string, default: ''}
+      kind: {type: string, default: ''}
+      native: {type: string, default: ''}
+permissions: {}
+concurrency:
+  group: databrag-recovery-storage
+  queue: max
+  cancel-in-progress: false
+jobs:
+  intake:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (vars.RECOVERY_MODE == 'shadow' || vars.RECOVERY_MODE == 'live') && vars.RECOVERY_DB_HEAD == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: recovery-databrag
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BeerBelgio/Digital-EcoSystem
+          ref: ${{ vars.RECOVERY_DES_HEAD }}
+          path: .recovery-des
+          persist-credentials: false
+      - name: Acquire and persist public-qualified state
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_MODE: ${{ vars.RECOVERY_MODE }}
+          RECOVERY_DB_HEAD: ${{ vars.RECOVERY_DB_HEAD }}
+          RECOVERY_INTAKE_SENDER_ID: ${{ vars.RECOVERY_INTAKE_SENDER_ID }}
+          RECOVERY_ALLOW_LIVE: ${{ vars.RECOVERY_ALLOW_LIVE }}
+          RECOVERY_AUTHORITY_SHA256: ${{ vars.RECOVERY_AUTHORITY_SHA256 }}
+          RECOVERY_AUTHORITY_B64: ${{ vars.RECOVERY_AUTHORITY_B64 }}
+          RECOVERY_DES_DIRECTORY: .recovery-des
+        run: python3 -B recovery_intake.py
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: app
+        if: steps.state.outputs.notify == 'yes'
+        with:
+          client-id: ${{ vars.RECOVERY_RENDER_CLIENT_ID }}
+          private-key: ${{ secrets.RECOVERY_RENDER_PRIVATE_KEY }}
+          owner: BeerBelgio
+          repositories: DiGEST
+          permission-actions: write
+      - name: Signal DiGEST with exact, read-back pins
+        if: steps.state.outputs.notify == 'yes'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          COMMIT: ${{ steps.state.outputs.commit }}
+          PIN: ${{ steps.state.outputs.pin }}
+          AUTHORITY: ${{ steps.state.outputs.authority }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -n --arg commit "$COMMIT" --arg pin "$PIN" --arg authority "$AUTHORITY" \
+            '{ref:"main",inputs:{commit:$commit,pin:$pin,authority:$authority}}' |
+            gh api --method POST repos/BeerBelgio/DiGEST/actions/workflows/recovery-render.yml/dispatches --input - >/dev/null
