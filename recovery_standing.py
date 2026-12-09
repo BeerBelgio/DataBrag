@@ -52,8 +52,13 @@ def grant(raw, pin, migration_pin, at):
                 ('merge' not in kinds or rid == '1478953693') and
                 ('pages' not in kinds or rid != '1478953693'),
                 'standing rule scope')
-    require(type(doc['keys']) is dict and doc['keys'] and set(doc['keys']) <= {'GpgSignature', 'SshSignature'},
+    require(type(doc['keys']) is dict and set(doc['keys']) <= {'GpgSignature', 'SshSignature'},
             'standing signer types')
+    # Only independently evidenced release and DES merge routes can operate
+    # without personal signing keys. Every signature-dependent route keeps
+    # the previous non-empty requirement, including mixed grants.
+    routes = {kind for kinds in doc['sources'].values() for kind in kinds}
+    require(doc['keys'] or routes <= {'merge', 'release'}, 'standing signing keys required')
     for values in doc['keys'].values():
         require(type(values) is list and values == sorted(set(values)) and values and
                 all(re.fullmatch(r'[A-Za-z0-9_:+/=.\-]{8,128}', k) for k in values), 'standing signing keys')

@@ -185,3 +185,90 @@ class StandingOperational(unittest.TestCase):
         raw = encode(doc)
         with self.assertRaises(Blocked):
             grant(raw, '6'*64, self.pin, AT)
+
+
+class KeyScopedGrant(unittest.TestCase):
+    def setUp(self):
+        self.migration = '4' * 64
+        self.doc = dict(schema=RULES, migration=self.migration, owner=OWNER,
+                        valid_from=AT, expires=EXPIRES, sources={'1478953693':['merge']}, keys={})
+
+    def checked(self, **changes):
+        raw = encode(dict(self.doc, **changes))
+        return grant(raw, sha(raw), self.migration, AT)
+
+    def test_keyless_independently_evidenced_routes(self):
+        import base64
+        for sources in ({'1478953693':['merge']}, {INDEX:['release']},
+                        {'1478953693':['merge','release'], INDEX:['release']}):
+            with self.subTest(sources=sources):
+                doc = self.checked(sources=sources)
+                raw = encode(doc)
+                env = dict(RECOVERY_MODE='shadow', RECOVERY_STANDING_ENABLED='yes',
+                           RECOVERY_STANDING_SHA256=sha(raw),
+                           RECOVERY_STANDING_B64=base64.b64encode(raw).decode())
+                self.assertEqual(configured(env, self.migration, AT), (doc, sha(raw)))
+
+    def test_keyless_signature_routes_and_mixed_grants_fail_closed(self):
+        for sources in ({INDEX:['commit']}, {INDEX:['pages']}, {INDEX:['collaboration']},
+                        {'1478953693':['merge'], INDEX:['commit','release']},
+                        {INDEX:['pages','release']}, {INDEX:['collaboration','release']}):
+            with self.subTest(sources=sources):
+                with self.assertRaisesRegex(Blocked, 'signing keys required'):
+                    self.checked(sources=sources)
+        for keys in (None, [], {'SshSignature':[]}, {'Other':['SHA256:fixtureOwnerKey']}):
+            with self.subTest(keys=keys):
+                with self.assertRaises(Blocked):
+                    self.checked(keys=keys)
+        self.assertEqual(self.checked(sources={INDEX:['commit','pages']},
+                                      keys={'SshSignature':[KEY]})['keys'], {'SshSignature':[KEY]})
+        for sources in ({INDEX:['merge']}, {'1420481523':['release']}, {}):
+            with self.assertRaises(Blocked):
+                self.checked(sources=sources)
+
+    def test_binding_expiry_and_digest_unchanged(self):
+        raw = encode(self.doc)
+        for pin, migration, at in (('0'*64, self.migration, AT),
+                                   (sha(raw), '0'*64, AT),
+                                   (sha(raw), self.migration, EXPIRES)):
+            with self.assertRaises(Blocked):
+                grant(raw, pin, migration, at)
+
+
+class KeylessObservationalGrant(unittest.TestCase):
+    def test_keyless_grant_cannot_unlock_null_migration_proofs(self):
+        from recovery_workflow import GitHubProofs
+        from recovery_operational import authority
+        seed_file = os.environ.get('RECOVERY_SEED_FILE')
+        self.assertTrue(seed_file, 'explicitly pinned public seed required')
+        seed = Path(seed_file).read_bytes()
+        original, _, catalog = approved(seed)
+        # Match the approved observational restriction, without copying
+        # any real migration inventory or creating a coverage proof.
+        candidate = dict(original, bounds={k:dict(proof=None, covered=[], represented=v['represented'])
+                                           for k,v in original['bounds'].items()},
+                         decisions=[], local=[])
+        raw = encode(candidate)
+        pin = sha(raw)
+        a = authority(raw, pin)
+        doc = dict(schema=RULES, migration=pin, owner=OWNER, valid_from=AT,
+                   expires=EXPIRES, sources={'1478953693':['merge'], INDEX:['release']}, keys={})
+        grant_raw = encode(doc)
+        rules = grant(grant_raw, sha(grant_raw), pin, AT), sha(grant_raw)
+        peer = StandingPeer()
+        workflow = GitHubProofs({}, None, None, None)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = GitFiles(bare(root, 'work'), str(bare(root, 'remote')), git,
+                             'refs/heads/isolated', (STATE_PATH, SNAPSHOT))
+            previous, _, _ = shadow_cycle(store, seed, a, pin, peer.rest(), None, catalog, AT)
+            head, snapshot, state = shadow_cycle(store, seed, a, pin, peer.rest(), None, catalog, LATER,
+                                                standing=rules, signatures=peer.signature, workflow=workflow)
+            self.assertNotEqual(head, previous)
+            self.assertEqual(state['standing'], rules[1])
+            self.assertFalse(peer.queries)
+            self.assertEqual(state['credits'], {name:{} for name in HISTORY})
+            self.assertEqual(state['workflow_evidence']['decisions'], {})
+            for name in HISTORY:
+                metric = json.loads(snapshot)['metrics'][name]
+                self.assertEqual((metric['value'], metric['mode']), (HISTORY[name], 'BASELINE_ONLY'))
