@@ -28,13 +28,17 @@ def context(event, env):
             env.get('GITHUB_SHA') == env.get('GITHUB_WORKFLOW_SHA') == env.get('RECOVERY_DB_HEAD') and
             env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch' and env.get('GITHUB_RUN_ATTEMPT') == '1',
             'execution is paused or outside trusted main')
-    selected = event['inputs']
-    require(set(selected) == {'source', 'kind', 'native'}, 'notice fields')
+    selected = event.get('inputs')
+    require(type(selected) is dict, 'notice fields')
     sender = str(event['sender']['id'])
-    if selected == {'source': '', 'kind': '', 'native': ''}:
-        require(sender == '310602177', 'owner reconciliation required')
+    owner = sender == '310602177'
+    # GitHub delivers both omitted inputs and three empty strings as {}.
+    if not selected or selected == {'source': '', 'kind': '', 'native': ''}:
+        require(owner, 'owner reconciliation required')
         return None
-    require(sender == env.get('RECOVERY_INTAKE_SENDER_ID') and selected['source'] in ALLOWED and
+    require(set(selected) == {'source', 'kind', 'native'} and
+            all(type(value) is str and value for value in selected.values()), 'notice fields')
+    require(not owner and sender == env.get('RECOVERY_INTAKE_SENDER_ID') and selected['source'] in ALLOWED and
             (selected['kind'] in ALLOWED[selected['source']] or
              selected['kind'] == 'collaboration' or
              selected['kind'] == 'pages-head' and 'run' in ALLOWED[selected['source']]), 'untrusted notice')

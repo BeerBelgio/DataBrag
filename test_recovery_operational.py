@@ -128,6 +128,32 @@ class Hosted(unittest.TestCase):
             with self.assertRaises(Blocked):
                 read_state(corrupt)
 
+    def test_hosted_owner_reconciliation_and_strict_app_notices(self):
+        env = dict(RECOVERY_MODE='shadow', GITHUB_REPOSITORY_ID='1471968926', GITHUB_REPOSITORY='BeerBelgio/DataBrag',
+                   GITHUB_REF='refs/heads/main', GITHUB_WORKFLOW_REF='BeerBelgio/DataBrag/.github/workflows/recovery-intake.yml@refs/heads/main',
+                   GITHUB_SHA=A, GITHUB_WORKFLOW_SHA=A, RECOVERY_DB_HEAD=A, GITHUB_EVENT_NAME='workflow_dispatch',
+                   GITHUB_RUN_ATTEMPT='1', RECOVERY_INTAKE_SENDER_ID='511')
+        owner = {'id': 310602177}
+        app = {'id': 511}
+        empty = dict(source='', kind='', native='')
+        full = dict(source='1478953693', kind='commit', native=A)
+        incomplete = dict(source=full['source'], kind=full['kind'])
+        for inputs in ({}, empty):
+            self.assertIsNone(context(dict(sender=owner, inputs=inputs), env))
+            with self.assertRaisesRegex(Blocked, 'owner reconciliation required'):
+                context(dict(sender=app, inputs=inputs), env)
+        self.assertEqual(context(dict(sender=app, inputs=full), env), full)
+        for sender in (owner, app):
+            for inputs in (incomplete, {'source': ''}, dict(full, native=''), dict(full, native=None),
+                           dict(empty, unexpected='fixture'), dict(full, unexpected='fixture'), None):
+                with self.subTest(sender=sender, inputs=inputs):
+                    with self.assertRaisesRegex(Blocked, 'notice fields'):
+                        context(dict(sender=sender, inputs=inputs), env)
+        with self.assertRaisesRegex(Blocked, 'untrusted notice'):
+            context(dict(sender=owner, inputs=full), dict(env, RECOVERY_INTAKE_SENDER_ID=str(owner['id'])))
+        with self.assertRaisesRegex(Blocked, 'outside trusted main'):
+            context(dict(sender=owner, inputs={}), dict(env, RECOVERY_MODE='stopped'))
+
     def test_standing_authority_cannot_come_from_event(self):
         env = dict(RECOVERY_MODE='shadow', GITHUB_REPOSITORY_ID='1471968926', GITHUB_REPOSITORY='BeerBelgio/DataBrag',
                    GITHUB_REF='refs/heads/main', GITHUB_WORKFLOW_REF='BeerBelgio/DataBrag/.github/workflows/recovery-intake.yml@refs/heads/main',
