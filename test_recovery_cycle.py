@@ -5,11 +5,11 @@ import unittest
 
 from des_snapshot import metric
 from evidence import Journal
-from fixture import A, C, OLD, T0, T1, T2, release
+from fixture import A, B, C, D, OLD, T0, T1, T2, Mock, commit, release
 from memory import Blocked, digest
 from operational_snapshot import HISTORICAL, collect, decode, SYNTHETIC_POLICY
 from private_archive import export_private, restore_private
-from recovery_cycle import SyntheticStorage, reproject, output_intent, reconcile_output
+from recovery_cycle import SyntheticStorage, reproject, observe_notice, output_intent, reconcile_output
 from snapshot_output import _Writer, REF, git
 from snapshot_provider import encode, sha
 from test_operational_snapshot import MultiMock, reg, T3
@@ -139,6 +139,35 @@ class RecoveryCycle(unittest.TestCase):
         doc = decode(one, sha(one))
         doc['metrics']['TEST SESSIONS']['evidence_sha256'] = '3'*64
         self.assertIsNone(output_intent(one, encode(doc)))
+
+    def test_notification_loss_and_out_of_order_recover_through_anchor(self):
+        mock = MultiMock()
+        original = Mock()
+        original.repo['full_name'] = 'demo/des'
+        mock.items['demo/des'] = original
+        journal = Journal(':memory:')
+        try:
+            def notice(sha, at):
+                return observe_notice(journal, mock.rest(), reg(),
+                                      dict(source='101', kind='commit', native=sha), at)
+            self.assertEqual(notice(B, T0)[0]['anchor'], B)
+            original.advance()
+            earlier = original.commits[0]
+            newest = commit(D, [C])
+            original.head = D
+            original.commits.insert(0, newest)
+            original.compare = ({'status':'ahead', 'ahead_by':2, 'behind_by':0, 'total_commits':2,
+                                 'base_commit':{'sha':B}, 'merge_base_commit':{'sha':B}}, [newest])
+            with self.assertRaises(Blocked):
+                notice(D, T2)
+            self.assertEqual(journal.checkpoint('101', 'commit')['anchor'], B)
+            original.compare[1].append(earlier)
+            self.assertEqual(notice(D, T2)[0]['anchor'], D)
+            self.assertIn(C, {item['rid'] for item in journal.rows('101', 'commit')})
+            self.assertEqual(notice(C, T3)[1], 'PRESENT')
+            self.assertEqual(journal.checkpoint('101', 'commit')['anchor'], D)
+        finally:
+            journal.close()
 
     def test_checkpoint_restore_lost_handoff_and_replay(self):
         first, decisions = qualification_step(1, self.seed)

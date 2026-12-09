@@ -6,8 +6,9 @@ only synthetic inputs. It does not import historical journals or credentials.
 from pathlib import Path
 import re
 
+from adapters import Adapter
 from des_snapshot import metric
-from memory import digest, instant, require
+from memory import digest, instant, require, validate_resource
 from operational_snapshot import HISTORICAL, SYNTHETIC_POLICY, decode, ident, parse, qualified_group, registry
 from snapshot_output import _Writer, git, local_remote
 from snapshot_provider import encode, fields, hex64, sha
@@ -20,6 +21,27 @@ LOCAL_KINDS = {
 STATE_REF = 'refs/heads/qualification-storage'
 STATE_PATH = 'checkpoint.json'
 
+
+def observe_notice(journal, transport, registry_doc, notice, cutoff):
+    """Treat a wake-up as a locator, not evidence or a claim to credit."""
+    fields(notice, 'source kind native')
+    sources = registry(registry_doc)
+    source = sources.get(notice['source'])
+    kind = notice['kind']
+    require(source is not None and kind in source['kinds'], 'notice scope')
+    validate_resource(kind, notice['native'])
+    require(transport._token is None and transport._exchange != transport._https,
+            'only offline qualification transport')
+    adapter = Adapter(transport, source['id'], source['locator'])
+    with journal.tx():
+        start = adapter.guard()
+        require(start['payload']['full_name'] == source['locator'] and
+                start['payload']['default_branch'] == 'main', 'notice repository identity')
+        checkpoint = journal.sync(adapter, kind, cutoff)
+        matches = [r for r in journal.rows(source['id'], kind) if r['rid'] == notice['native']]
+        require(len(matches) == 1, 'notified fact missing from observation')
+        require(adapter.guard() == start, 'notice repository drift')
+        return checkpoint, matches[0]['state']
 
 def item_key(row):
     return [row['metric'], row['source'], row['kind'], row['native']]
