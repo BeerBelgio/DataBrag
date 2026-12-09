@@ -9,6 +9,7 @@ from operational_snapshot import DES_REGISTRY_CANDIDATE, HISTORICAL, _validate, 
 from recovery_cycle import snapshot_projection
 from recovery_git import sealed, unseal
 from recovery_standing import classify_commit
+from recovery_workflow import qualitative_projects, reaches
 from snapshot_provider import encode, fields, hex64, sha
 from fc08_github_writer import _informational
 
@@ -102,9 +103,12 @@ def group(source, kind, native):
     return sha(encode([source, kind, native]))
 
 
-def github_facts(adapter, kind, frontier, *, rules=None, signatures=None):
+def github_facts(adapter, kind, frontier, *, rules=None, signatures=None, workflow=None,
+                 standing_rules=None, records=None, migration=None):
     """Bound observations to one allowed source and kind, with Git ancestry proof."""
     source = adapter.repo
+    configured = workflow.sources.get(source, {}) if workflow else {}
+    pages_workflow = configured.get('pages', PAGES_WORKFLOWS.get(source))
     before = adapter.guard()['payload']
     require(before['full_name'] == DES_REGISTRY_CANDIDATE[source][0] and
             before['private'] is False and before['default_branch'] == 'main', 'source drift')
@@ -125,11 +129,13 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None):
             require(head in graph and frontier not in graph, 'commit coverage')
             if rules:
                 cursor = head
-                while cursor != frontier:
-                    require(cursor in graph and cursor not in first_parent and graph[cursor],
-                            'first-parent coverage')
+                while cursor in graph and cursor not in first_parent and graph[cursor]:
                     first_parent.add(cursor)
                     cursor = graph[cursor][0]
+                if cursor != frontier:
+                    # Reachable side history remains observable even when the
+                    # approved frontier is absent from the first-parent chain.
+                    first_parent.clear()
     elif kind == 'release':
         route = adapter.base + '/releases'
         rows = adapter.stable(lambda: adapter.pages(route)[0])
@@ -138,7 +144,7 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None):
             adapter.base + '/pulls', state='all', sort='updated', direction='desc')[0])
     else:
         require(kind == 'run', 'source kind')
-        route = adapter.base + f'/actions/workflows/{PAGES_WORKFLOWS[source]}/runs'
+        route = adapter.base + f'/actions/workflows/{pages_workflow}/runs'
         rows = adapter.stable(lambda: adapter.pages(route, envelope='workflow_runs')[0])
     out, assessments = [], {}
     for row in rows:
@@ -160,7 +166,7 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None):
                         row['merge_commit_sha'], row['merged_at']]
             identity = native
         else:
-            require(row['workflow_id'] == PAGES_WORKFLOWS[source], 'unexpected Pages workflow')
+            require(row['workflow_id'] == pages_workflow, 'unexpected Pages workflow')
             if row['head_branch'] != 'main':
                 continue
             status = 'candidate' if row['conclusion'] == 'success' and row['status'] == 'completed' else 'support'
@@ -177,6 +183,25 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None):
             if row['run_attempt'] == 1 and (row.get('head_repository') or {}).get('id') == int(source):
                 assessments[sha(encode(item))] = dict(
                     verdict='PARENT', proof=group(source, 'commit', identity), rule='qualified-pages')
+        if (workflow and standing_rules and kind == 'pr' and
+                instant(row['merged_at']) >= instant(standing_rules['valid_from']) and
+                'merge' in standing_rules['sources'].get(source, ()) and
+                migration['bounds']['MERGES']['proof'] is not None and
+                item['group'] not in migration['bounds']['MERGES']['represented']):
+            key = sha(encode(item))
+            archive = records['decisions'].get(key)
+            if archive is None:
+                pr, provenance = workflow.pull(adapter, row, head)
+                if provenance:
+                    store_provenance(records, provenance)
+                    archive = workflow.merge(adapter, pr, head)
+                    if archive:
+                        declaration = archive['merge']['execution']
+                        converted = {'OWNER': 'OWNER', 'OWNER_DELEGATED': 'DELEGATED'}
+                        store_provenance(records, dict(provenance, execution=converted[declaration]))
+                        records['decisions'][key] = archive
+            if archive:
+                assessments[key] = dict(verdict='ELIGIBLE', proof=sha(encode(archive)), rule='workflow-merge')
         out.append(item)
     require(adapter.head() == head and adapter.guard()['payload'] == before, 'source moved during observation')
     return head, sorted(out, key=lambda x: x['native']), assessments
@@ -215,13 +240,28 @@ def validate_snapshot(raw, pin):
 def read_state(files):
     state = unseal(files[STATE_PATH])
     base_fields = 'schema authority cutover scopes local snapshot public_head public_pin credits review'
-    fields(state, base_fields + ' standing assessments' if 'standing' in state else base_fields)
+    extra = (' workflow_evidence' if 'workflow_evidence' in state else '')
+    fields(state, (base_fields + ' standing assessments' if 'standing' in state else base_fields) + extra)
+    if extra:
+        fields(state['workflow_evidence'], 'decisions collaboration')
+        for fp, proof in state['workflow_evidence']['decisions'].items():
+            hex64(fp)
+            require(set(proof) in ({'release'}, {'merge', 'receipt'}), 'workflow proof shape')
+        for key, record in state['workflow_evidence']['collaboration'].items():
+            fields(record, 'repository pr number head merge execution accepted_by_owner')
+            require(key == group(record['repository'], 'collaboration', record['pr']) and
+                    record['repository'] in ALLOWED and record['execution'] in
+                    ('OWNER', 'DELEGATED', 'EXTERNAL', 'MIXED', 'AMBIGUOUS') and
+                    type(record['accepted_by_owner']) is bool, 'collaboration proof')
+            oid(record['head'])
+            oid(record['merge'])
+            number_id(record['pr'])
     if 'standing' in state:
         hex64(state['standing'])
         for fp, assessment in state['assessments'].items():
             hex64(fp)
             fields(assessment, 'verdict proof rule')
-            require(assessment['rule'] in ('owner-signed-commit', 'qualified-pages') and
+            require(assessment['rule'] in ('owner-signed-commit', 'qualified-pages', 'workflow-release', 'workflow-merge') and
                     assessment['verdict'] in ('ELIGIBLE', 'REVIEW', 'EXCLUDED', 'PARENT'), 'standing result')
             if assessment['verdict'] in ('ELIGIBLE', 'PARENT'):
                 hex64(assessment['proof'])
@@ -274,7 +314,7 @@ def read_state(files):
     return state
 
 
-def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=None, signatures=None):
+def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=None, signatures=None, workflow=None):
     """Only minimized facts are durable. Policy evidence comes from independent DES authority."""
     baseline = _informational(seed, FC08_PIN)
     cutoff = sha(encode(dict(seed=a['seed'], frontier=a['frontier'])))
@@ -283,6 +323,8 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
         require(prior['cutover'] == cutoff, 'cutover changed')
         scopes, local = deepcopy(prior['scopes']), prior['local']
         require(standing is not None or 'standing' not in prior, 'standing authority revoked; checkpoint held')
+        require(workflow is not None or not prior.get('workflow_evidence'),
+                'workflow evidence paused; checkpoint held')
     else:
         prior = None
         require(not notice, 'bootstrap requires reconcile')
@@ -294,12 +336,17 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
                 'standing authority inactive')
     same_grant = rules and prior is not None and prior.get('standing') == standing_pin
     assessments = dict(prior.get('assessments', {})) if same_grant else {}
+    records = deepcopy((prior or {}).get('workflow_evidence', dict(decisions={}, collaboration={})))
     wanted = [(rid, kind) for rid in sorted(ALLOWED) for kind in ALLOWED[rid]]
     if notice:
         require(not rules or same_grant, 'new standing authority requires owner reconciliation')
         fields(notice, 'source kind native')
-        selected = notice['source'], 'run' if notice['kind'] == 'pages-head' else notice['kind']
-        if notice['kind'] == 'pages-head':
+        route_kind = {'pages-head': 'run', 'collaboration': 'commit'}.get(notice['kind'], notice['kind'])
+        selected = notice['source'], route_kind
+        if notice['kind'] == 'collaboration':
+            number_id(notice['native'])
+            require(workflow is not None, 'collaboration evidence route disabled')
+        elif notice['kind'] == 'pages-head':
             oid(notice['native'])
         else:
             permitted(*selected, notice['native'])
@@ -313,7 +360,8 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
         incremental = kind == 'commit' and previous is not None and (not enabled or same_grant)
         anchor = previous['head'] if incremental else a['frontier'][rid]
         head, rows, found = github_facts(adapter, kind, anchor,
-                                        rules=rules if enabled else None, signatures=signatures)
+                                        rules=rules if enabled else None, signatures=signatures,
+                                        workflow=workflow, standing_rules=rules, records=records, migration=a)
         if previous is not None:
             require(instant(at) >= instant(previous['at']), 'observation clock regressed')
             if previous['head'] != head and not incremental:
@@ -324,7 +372,18 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
         kept, retired = retain(previous, rows, incremental=incremental)
         scopes[rid][kind] = dict(head=head, at=at, facts=kept, retired=retired)
         assessments.update(found)
-    if notice and notice['kind'] != 'release':
+        options = rules['sources'].get(rid, ()) if rules else ()
+        if workflow and kind in ('release', 'run'):
+            standing_evidence(workflow, adapter, kind, options, rules, head, kept, records,
+                              assessments, a, signatures)
+    if workflow and rules:
+        for rid in sorted({rid for rid, _ in wanted}):
+            if 'collaboration' not in rules['sources'].get(rid, ()) or rid == '1478953693':
+                continue
+            adapter = Adapter(transport, rid, DES_REGISTRY_CANDIDATE[rid][0], max_pages=20)
+            collect_collaboration(workflow, adapter, scopes[rid]['commit']['head'], records,
+                                  rules, signatures)
+    if notice and notice['kind'] not in ('release', 'collaboration'):
         observed = scopes[selected[0]][selected[1]]['facts']
         if notice['kind'] == 'pages-head':
             expected_group = group(selected[0], 'run', notice['native'])
@@ -391,6 +450,8 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
             metrics[name] = metric(base['value'], 'BASELINE_ONLY', base['scope'], base, baseline=base)
 
     projects, activities = catalog
+    if workflow:
+        projects = qualitative_projects(projects, records['collaboration'].values(), workflow.sources)
     metrics['PROJECTS'] = metric(len(projects), 'FULL', 'des-catalog', projects)
     metrics['ACTIVITIES'] = metric(len(activities), 'FULL', 'des-catalog', activities)
     if prior is None:
@@ -417,6 +478,8 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
                  public_pin=prior['public_pin'] if prior else FC08_PIN, credits=credits, review=review)
     if rules:
         state.update(standing=standing_pin, assessments=assessments)
+    if workflow or (prior and 'workflow_evidence' in prior):
+        state['workflow_evidence'] = records
     if same and state['authority'] == prior['authority'] and state.get('standing') == prior.get('standing'):
         def observed(s):
             return {rid:{k:(cell['head'], cell['facts'], cell.get('retired', [])) for k, cell in inventory.items()}
@@ -427,3 +490,110 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
     candidate = {STATE_PATH: sealed(state), SNAPSHOT: output}
     read_state(candidate)
     return candidate
+
+
+def store_provenance(records, item):
+    key = group(item['repository'], 'collaboration', item['pr'])
+    prior = records['collaboration'].get(key)
+    require(prior is None or all(prior[k] == item[k] for k in ('number', 'head', 'merge', 'accepted_by_owner')),
+            'collaboration lineage changed')
+    if prior and prior['execution'] == 'EXTERNAL' and item['execution'] == 'MIXED':
+        records['collaboration'][key] = item
+        return
+    if prior and prior['execution'] != 'AMBIGUOUS':
+        require(item['execution'] in ('AMBIGUOUS', prior['execution']) or
+                prior['execution'] == 'MIXED' and item['execution'] == 'EXTERNAL',
+                'collaboration execution conflict')
+        return
+    records['collaboration'][key] = item
+
+
+def collect_collaboration(workflow, adapter, head, records, rules, signatures):
+    # Reconciliation observes missing notices within the bounded prospective
+    # window. It does not import historical cross-repo PRs for credit.
+    require(adapter.guard()['payload']['private'] is False, 'non-public collaboration source')
+    since = rules['valid_from']
+
+    def personal(row):
+        verdict, _ = classify_commit(row, source=adapter.repo, on_first_parent=True,
+                                     doc=rules, lookup=signatures)
+        return verdict == 'ELIGIBLE'
+
+    def recent():
+        rows, _ = adapter.pages(adapter.base + '/pulls', state='all', sort='updated', direction='desc',
+                               stop=lambda rows: bool(rows and instant(rows[-1]['updated_at']) < instant(since)))
+        return [r for r in rows if r.get('merged_at') and r['base']['ref'] == 'main'
+                and instant(r['merged_at']) >= instant(since)]
+
+    rows = adapter.stable(recent)
+    for row in rows:
+        key = group(adapter.repo, 'collaboration', str(row['id']))
+        previous = records['collaboration'].get(key)
+        if previous and (previous['merge'], previous['head']) == (
+                row['merge_commit_sha'], row['head']['sha']):
+            continue
+        _, record = workflow.pull(adapter, row, head, personal=personal)
+        if record:
+            store_provenance(records, record)
+    require(adapter.head() == head, 'collaboration head drift')
+
+
+def standing_evidence(workflow, adapter, kind, options, rules, head, rows, records,
+                      assessments, migration, signatures):
+    names = {'release': ('release', 'RELEASES'), 'run': ('pages', 'BUILDS')}
+    route, name = names[kind]
+    if route not in options:
+        return
+    bound = migration['bounds'][name]
+    if bound['proof'] is None:
+        return
+    for row in rows:
+        key = sha(encode(row))
+        if row['status'] != 'candidate' or row['group'] in bound['represented']:
+            continue
+        archived = records['decisions'].get(key)
+        if archived and route in ('merge', 'release'):
+            evidence = archived.get(route)
+            if evidence and instant(evidence['at']) >= instant(rules['valid_from']):
+                assessments[key] = dict(verdict='ELIGIBLE', proof=sha(encode(archived)), rule='workflow-' + route)
+            continue
+        if kind == 'release':
+            raw = adapter.get(adapter.base + '/releases/' + row['native']).body
+            identity = group(adapter.repo, kind, raw['tag_name'])
+            require(str(raw['id']) == row['native'] and identity == row['group'] and
+                    sha(encode([row['native'], raw['tag_name'], raw['published_at'],
+                                raw['draft'], raw['prerelease']])) == row['proof'],
+                    'release changed after enumeration')
+            if instant(raw['published_at']) < instant(rules['valid_from']):
+                continue
+            proof = workflow.publication(adapter, raw, head)
+            if not proof or instant(proof['at']) < instant(rules['valid_from']):
+                continue
+            archive = {'release': proof}
+            for previous in records['decisions'].values():
+                prior = previous.get('release')
+                if prior and prior['repository'] == proof['repository'] and (
+                        prior['tag'] == proof['tag'] or prior['release'] == proof['release']):
+                    require(prior == proof, 'release tag or identity conflict')
+        else:
+            if key not in assessments or assessments[key]['verdict'] != 'PARENT':
+                continue
+            run = adapter.get(adapter.base + '/actions/runs/' + row['native']).body
+            target = run['head_sha']
+            require(str(run['id']) == row['native'] and group(adapter.repo, kind, target) == row['group'] and
+                    sha(encode([row['native'], target, run['workflow_id'], run['run_attempt'], run['conclusion']]))
+                    == row['proof'] and run['head_repository']['id'] == int(adapter.repo) and
+                    run['head_branch'] == 'main' and run['status'] == 'completed', 'Pages run drift')
+            parent = adapter.get(adapter.base + '/commits/' + target).body
+            require(parent['sha'] == target, 'Pages commit drift')
+            # Reachable, personally signed provenance can qualify the deployment
+            # even if the scope has no COMMITS credit for this head.
+            if not reaches(adapter, target, head):
+                continue
+            verdict, proof = classify_commit(parent, source=adapter.repo, on_first_parent=True,
+                                              doc=rules, lookup=signatures)
+            if verdict == 'ELIGIBLE':
+                assessments[key] = dict(verdict='ELIGIBLE', proof=proof, rule='qualified-pages')
+            continue
+        records['decisions'][key] = archive
+        assessments[key] = dict(verdict='ELIGIBLE', proof=sha(encode(archive)), rule='workflow-' + route)

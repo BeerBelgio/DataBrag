@@ -35,12 +35,12 @@ class Rest:
         suffix=next((path[len(b):] for b in self.bases if path==b or path.startswith(b+'/')),None)
         require(suffix is not None and all(x not in ('.','..') for x in path.split('/')),'repository not allowed')
         sha='[0-9a-f]{40}'; n='[1-9][0-9]*'
-        patterns=[r'',r'/git/ref/heads/main',r'/commits',r'/compare/'+sha+r'\.\.\.'+sha,r'/pulls',r'/branches',r'/releases',r'/actions/runs',r'/actions/workflows/'+n+r'/runs',r'/commits/'+sha,r'/pulls/'+n+r'(?:/files|/commits)?',r'/releases/'+n,r'/actions/runs/'+n+r'(?:/attempts/'+n+r')?',r'/git/tags/'+sha,r'/git/ref/tags/[A-Za-z0-9_-][A-Za-z0-9_.-]*']
+        patterns=[r'',r'/git/ref/heads/main',r'/commits',r'/compare/'+sha+r'\.\.\.'+sha,r'/pulls',r'/branches',r'/releases',r'/events',r'/actions/runs',r'/actions/workflows/'+n+r'/runs',r'/commits/'+sha,r'/pulls/'+n+r'(?:/files|/commits)?',r'/releases/'+n,r'/actions/runs/'+n+r'(?:/attempts/'+n+r'(?:/jobs)?)?',r'/git/tags/'+sha,r'/git/ref/tags/[A-Za-z0-9_-][A-Za-z0-9_.-]*']
         require(any(re.fullmatch(p,suffix) for p in patterns),'endpoint not allowed')
-        require(isinstance(q,dict) and set(q)<= {'page','per_page','sha','state','sort','direction'},'query not allowed')
+        require(isinstance(q,dict) and set(q)<= {'page','per_page','sha','head_sha','event','state','sort','direction'},'query not allowed')
         for k,v in q.items():
             if k in ('page','per_page'):require(type(v)==int and 1<=v<=(100 if k=='per_page' else 100000),'bad page')
-            else:require(isinstance(v,str) and re.fullmatch({'sha':sha,'state':'all','sort':'updated','direction':'desc'}[k],v),'bad query')
+            else:require(isinstance(v,str) and re.fullmatch({'sha':sha,'head_sha':sha,'event':'release','state':'all','sort':'updated','direction':'desc'}[k],v),'bad query')
     def get(self,path,q):
         require(not self.stopped and self.requests<self.budget,'transport stopped or request budget exhausted')
         self._allowed(path,q)

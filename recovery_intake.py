@@ -5,12 +5,13 @@ import os
 from pathlib import Path
 
 from fc08_github_writer import URL
-from memory import require
+from memory import Blocked, require
 from operational_snapshot import catalog_from_des
 from recovery_git import GitFiles, github_workspace, sealed, unseal, verify_repository
 from recovery_operational import (ALLOWED, DES_REGISTRY_CANDIDATE, FC08_COMMIT, FC08_PIN, PROVIDER_ID,
                                   SNAPSHOT, STATE_PATH, STORAGE, authority, prepare, read_state)
 from recovery_standing import GitHubSignatures, configured, now
+from recovery_workflow import GitHubProofs, registry
 from snapshot_provider import sha
 from transport import Rest
 
@@ -35,6 +36,7 @@ def context(event, env):
         return None
     require(sender == env.get('RECOVERY_INTAKE_SENDER_ID') and selected['source'] in ALLOWED and
             (selected['kind'] in ALLOWED[selected['source']] or
+             selected['kind'] == 'collaboration' or
              selected['kind'] == 'pages-head' and 'run' in ALLOWED[selected['source']]), 'untrusted notice')
     return selected
 
@@ -65,10 +67,10 @@ def load_seed(work, url, git):
 
 
 def shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at, *,
-                 standing=None, signatures=None, before_save=None):
+                 standing=None, signatures=None, before_save=None, workflow=None):
     tip, files = storage.current()
     candidate = prepare(files, seed, a, pin, transport, notice, catalog, at,
-                        standing=standing, signatures=signatures)
+                        standing=standing, signatures=signatures, workflow=workflow)
     state = read_state(candidate)
     if before_save is not None:
         before_save()
@@ -114,13 +116,30 @@ def main():
         transport = Rest([locator for locator, _ in DES_REGISTRY_CANDIDATE.values()],
                          budget=180, api_version='2022-11-28', live=True, token=lambda: e['GH_TOKEN'],
                          max_bytes=8 * 1024 * 1024, min_remaining=100)
-        catalog_head, catalog = load_catalog(Path(e['RECOVERY_DES_DIRECTORY']).resolve(), a['des_head'], git)
+        directory = Path(e['RECOVERY_DES_DIRECTORY']).resolve()
+        catalog_head, catalog = load_catalog(directory, a['des_head'], git)
+        workflow = None
+        if standing and e.get('RECOVERY_WORKFLOW_EVIDENCE') == 'yes':
+            from recovery_operational import PAGES_WORKFLOWS
+            source_file = git(directory, 'show', a['des_head'] + ':SYSTEM/RECOVERY-SOURCES.json')
+            sources, activation, probe_id = registry(source_file)
+            require({rid: (source['locator'], tuple(source['kinds']), source['pages'])
+                     for rid, source in sources.items()} ==
+                    {rid: (locator, ALLOWED[rid], PAGES_WORKFLOWS.get(rid))
+                     for rid, (locator, _) in DES_REGISTRY_CANDIDATE.items()}, 'recovery source pin drift')
+            def blob(oid, path):
+                try:
+                    return git(directory, 'show', oid + ':' + path)
+                except Blocked:
+                    return None
+
+            workflow = GitHubProofs(sources, activation, probe_id, blob, pin=a['des_head'])
         from adapters import Adapter
         des = Adapter(transport, '1478953693', 'BeerBelgio/Digital-EcoSystem')
         require(des.head() == catalog_head, 'catalog is no longer current')
         seed = load_seed(work, url, git)
         head, raw, state = shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at,
-                                        standing=standing, signatures=signatures, before_save=before_save)
+                                        standing=standing, signatures=signatures, before_save=before_save, workflow=workflow)
         if e['RECOVERY_MODE'] == 'live':
             output = GitFiles(work, url, git, 'refs/heads/snapshot-output', (SNAPSHOT,))
             before_save()

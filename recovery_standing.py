@@ -47,8 +47,10 @@ def grant(raw, pin, migration_pin, at):
     require(type(doc['sources']) is dict and doc['sources'] and
             set(doc['sources']) <= set(DES_REGISTRY_CANDIDATE), 'standing source scope')
     for rid, kinds in doc['sources'].items():
-        require(kinds in (['commit'], ['commit', 'pages']) and
-                ('pages' not in kinds or DES_REGISTRY_CANDIDATE[rid][1] != 'DES'),
+        require(type(kinds) is list and kinds and kinds == sorted(set(kinds)) and
+                set(kinds) <= {'commit', 'pages', 'release', 'merge', 'collaboration'} and
+                ('merge' not in kinds or rid == '1478953693') and
+                ('pages' not in kinds or rid != '1478953693'),
                 'standing rule scope')
     require(type(doc['keys']) is dict and doc['keys'] and set(doc['keys']) <= {'GpgSignature', 'SshSignature'},
             'standing signer types')

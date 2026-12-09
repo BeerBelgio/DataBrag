@@ -43,6 +43,7 @@ jobs:
           RECOVERY_STANDING_ENABLED: ${{ vars.RECOVERY_STANDING_ENABLED }}
           RECOVERY_STANDING_B64: ${{ vars.RECOVERY_STANDING_B64 }}
           RECOVERY_STANDING_SHA256: ${{ vars.RECOVERY_STANDING_SHA256 }}
+          RECOVERY_WORKFLOW_EVIDENCE: ${{ vars.RECOVERY_WORKFLOW_EVIDENCE }}
           RECOVERY_DES_DIRECTORY: .recovery-des
         run: python3 -B recovery_intake.py
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
