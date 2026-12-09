@@ -3,13 +3,12 @@ import base64
 import json
 import os
 from pathlib import Path
-import runpy
 from datetime import datetime, timezone
 
 from fc08_github_writer import URL
 from memory import require
 from operational_snapshot import catalog_from_des
-from recovery_git import GitFiles, github_workspace, sealed, unseal
+from recovery_git import GitFiles, github_workspace, sealed, unseal, verify_repository
 from recovery_operational import (ALLOWED, DES_REGISTRY_CANDIDATE, FC08_COMMIT, FC08_PIN, PROVIDER_ID,
                                   SNAPSHOT, STATE_PATH, STORAGE, authority, prepare, read_state)
 from snapshot_provider import sha
@@ -41,11 +40,20 @@ def context(event, env):
 
 
 def load_catalog(path, expected, git):
-    require(git(path, 'rev-parse', 'HEAD').decode().strip() == expected, 'catalog head drift')
-    # Import the canonical parser only after checkout of the independent DES pin.
-    from types import SimpleNamespace
-    ns = runpy.run_path(str(path / 'scripts/build_dashboard.py'))
-    return catalog_from_des(path, SimpleNamespace(**ns))
+    from types import ModuleType
+
+    verify_repository('BeerBelgio/Digital-EcoSystem', None)
+    git(path, 'merge-base', '--is-ancestor', expected, 'HEAD')
+    head = git(path, 'rev-parse', 'HEAD').decode().strip()
+    require(git(path, 'status', '--porcelain', '--untracked-files=all') == b'', 'catalog checkout drift')
+    # The parser is the reviewed object at the authority pin. The newer main
+    # supplies only diary data and is never imported as application code.
+    code = git(path, 'show', expected + ':scripts/build_dashboard.py')
+    module = ModuleType('_trusted_des_dashboard')
+    module.__file__ = str(path / 'scripts/build_dashboard.py')
+    exec(compile(code, module.__file__, 'exec'), module.__dict__)
+    projects, activities = catalog_from_des(path, module)
+    return head, (projects, activities)
 
 
 def load_seed(work, url, git):
@@ -93,11 +101,14 @@ def main():
     with github_workspace('BeerBelgio/DataBrag', e['GH_TOKEN']) as (work, url, git):
         require(url == URL, 'provider locator')
         storage = GitFiles(work, url, git, STORAGE, (STATE_PATH, SNAPSHOT))
-        catalog = load_catalog(Path(e['RECOVERY_DES_DIRECTORY']).resolve(), a['des_head'], git)
-        seed = load_seed(work, url, git)
         transport = Rest([locator for locator, _ in DES_REGISTRY_CANDIDATE.values()],
                          budget=180, api_version='2022-11-28', live=True, token=lambda: e['GH_TOKEN'],
                          max_bytes=8 * 1024 * 1024, min_remaining=100)
+        catalog_head, catalog = load_catalog(Path(e['RECOVERY_DES_DIRECTORY']).resolve(), a['des_head'], git)
+        from adapters import Adapter
+        des = Adapter(transport, '1478953693', 'BeerBelgio/Digital-EcoSystem')
+        require(des.head() == catalog_head, 'catalog is no longer current')
+        seed = load_seed(work, url, git)
         head, raw, state = shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at)
         if e['RECOVERY_MODE'] == 'live':
             output = GitFiles(work, url, git, 'refs/heads/snapshot-output', (SNAPSHOT,))

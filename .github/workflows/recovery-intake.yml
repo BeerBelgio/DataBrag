@@ -26,7 +26,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: BeerBelgio/Digital-EcoSystem
-          ref: ${{ vars.RECOVERY_DES_HEAD }}
+          ref: main
+          fetch-depth: 0
           path: .recovery-des
           persist-credentials: false
       - name: Acquire and persist public-qualified state
