@@ -33,7 +33,7 @@ def verify_repository(locator, token):
     try:
         connection.request('GET', '/repos/' + locator, headers=headers)
         response = connection.getresponse()
-        require(response.status == 200, 'repository identity lookup failed')
+        require(response.status == 200, 'repository identity lookup failed: HTTP ' + str(response.status))
         raw = response.read(64 * 1024 + 1)
         require(len(raw) <= 64 * 1024, 'repository metadata bound')
         data = json.loads(raw)
@@ -45,8 +45,10 @@ def verify_repository(locator, token):
 
 
 @contextmanager
-def github_workspace(locator, token=None):
-    verify_repository(locator, token)
+def github_workspace(locator, token=None, *, metadata_token=None):
+    # A runner may authenticate public REST metadata without giving its
+    # credential to Git for cross-repository reads. Keep writer scope separate.
+    verify_repository(locator, token if metadata_token is None else metadata_token)
     url = 'https://github.com/' + locator + '.git'
     with tempfile.TemporaryDirectory(prefix='recovery-git-') as tmp:
         work = Path(tmp)

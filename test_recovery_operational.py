@@ -165,3 +165,56 @@ class Hosted(unittest.TestCase):
             context(dict(event, sender={'id':512}), env)
         with self.assertRaises(Blocked):
             context(event, dict(env, RECOVERY_MODE='live'))
+
+
+class RepositoryMetadata(unittest.TestCase):
+    def test_metadata_credential_is_not_a_git_credential(self):
+        from unittest.mock import patch
+        from recovery_git import github_workspace
+        with patch('recovery_git.verify_repository') as verify, patch('recovery_git.subprocess.run') as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = b''
+            with github_workspace('BeerBelgio/DiGEST', metadata_token='fixture-reader') as (_, _, _git):
+                pass
+            verify.assert_called_once_with('BeerBelgio/DiGEST', 'fixture-reader')
+            self.assertNotIn('GIT_CONFIG_COUNT', run.call_args.kwargs['env'])
+            self.assertNotIn('fixture-reader', str(run.call_args.kwargs['env']))
+
+    def test_writer_credential_remains_scoped_to_git_destination(self):
+        from unittest.mock import patch
+        from recovery_git import github_workspace
+        with patch('recovery_git.verify_repository') as verify, patch('recovery_git.subprocess.run') as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = b''
+            with github_workspace('BeerBelgio/DataBrag', 'fixture-writer', metadata_token='fixture-reader'):
+                pass
+            verify.assert_called_once_with('BeerBelgio/DataBrag', 'fixture-reader')
+            env = run.call_args.kwargs['env']
+            self.assertEqual(env['GIT_CONFIG_KEY_0'], 'http.https://github.com/BeerBelgio/DataBrag.git.extraHeader')
+            self.assertNotIn('fixture-reader', str(env))
+
+    def test_authenticated_metadata_is_exact_and_failure_is_closed(self):
+        from unittest.mock import patch
+        import json
+        from recovery_git import verify_repository
+        with patch('recovery_git.http.client.HTTPSConnection') as conn:
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(dict(id=1472046653, private=False,
+                default_branch='main', full_name='BeerBelgio/DiGEST')).encode()
+            verify_repository('BeerBelgio/DiGEST', 'fixture-reader')
+            headers = conn.return_value.request.call_args.kwargs['headers']
+            self.assertEqual(headers['Authorization'], 'Bearer fixture-reader')
+            for invalid in (dict(id=0), dict(private=True), dict(default_branch='other'),
+                            dict(full_name='Other/DiGEST')):
+                doc = dict(id=1472046653, private=False, default_branch='main', full_name='BeerBelgio/DiGEST')
+                doc.update(invalid)
+                response.read.return_value = json.dumps(doc).encode()
+                with self.assertRaisesRegex(Blocked, 'identity drift'):
+                    verify_repository('BeerBelgio/DiGEST', 'fixture-reader')
+            response.status = 403
+            with self.assertRaisesRegex(Blocked, 'HTTP 403'):
+                verify_repository('BeerBelgio/DiGEST', 'fixture-reader')
+            response.status = 404
+            with self.assertRaisesRegex(Blocked, 'HTTP 404'):
+                verify_repository('BeerBelgio/DiGEST', 'fixture-reader')
