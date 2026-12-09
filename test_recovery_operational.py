@@ -76,7 +76,10 @@ def bare(root, name):
 class Hosted(unittest.TestCase):
     def setUp(self):
         import os
-        self.seed = Path(os.environ['RECOVERY_SEED_FILE']).read_bytes()
+        pin = os.environ.get('RECOVERY_SEED_FILE')
+        if pin is None:
+            self.skipTest('explicitly pinned public seed required')
+        self.seed = Path(pin).read_bytes()
         self.a, self.pin, self.catalog = approved(self.seed)
 
     def test_public_state_resumes_safe_cumulative_projection(self):
