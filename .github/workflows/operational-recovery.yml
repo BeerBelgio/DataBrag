@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   qualify:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/operational-recovery'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/operational-recovery' || github.head_ref == 'codex/operational-recovery-fix01')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
