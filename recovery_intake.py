@@ -45,10 +45,10 @@ def context(event, env):
     return selected
 
 
-def load_catalog(path, expected, git):
+def load_catalog(path, expected, git, token):
     from types import ModuleType
 
-    verify_repository('BeerBelgio/Digital-EcoSystem', None)
+    verify_repository('BeerBelgio/Digital-EcoSystem', token)
     git(path, 'merge-base', '--is-ancestor', expected, 'HEAD')
     head = git(path, 'rev-parse', 'HEAD').decode().strip()
     require(git(path, 'status', '--porcelain', '--untracked-files=all') == b'', 'catalog checkout drift')
@@ -121,7 +121,7 @@ def main():
                          budget=180, api_version='2022-11-28', live=True, token=lambda: e['GH_TOKEN'],
                          max_bytes=8 * 1024 * 1024, min_remaining=100)
         directory = Path(e['RECOVERY_DES_DIRECTORY']).resolve()
-        catalog_head, catalog = load_catalog(directory, a['des_head'], git)
+        catalog_head, catalog = load_catalog(directory, a['des_head'], git, e['GH_TOKEN'])
         workflow = None
         if standing and e.get('RECOVERY_WORKFLOW_EVIDENCE') == 'yes':
             from recovery_operational import PAGES_WORKFLOWS
@@ -148,7 +148,7 @@ def main():
             output = GitFiles(work, url, git, 'refs/heads/snapshot-output', (SNAPSHOT,))
             before_save()
             head = publish_successor(storage, output, head, raw, state)
-        with github_workspace('BeerBelgio/DiGEST') as (rw, ru, rg):
+        with github_workspace('BeerBelgio/DiGEST', metadata_token=e['GH_TOKEN']) as (rw, ru, rg):
             renderer = GitFiles(rw, ru, rg, 'refs/heads/recovery-shadow',
                                 ('processed.json', 'spatophillium.svg'))
             _, rendered = renderer.current()

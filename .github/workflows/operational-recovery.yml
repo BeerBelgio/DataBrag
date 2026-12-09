@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   qualify:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/operational-recovery' || github.head_ref == 'codex/operational-recovery-fix01')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/operational-recovery' || github.head_ref == 'codex/operational-recovery-fix01' || github.head_ref == 'echo/recovery-fix02')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -30,3 +30,15 @@ jobs:
           git -C "$RUNNER_TEMP/accepted-seed" show FETCH_HEAD:snapshots/current.json > "$RUNNER_TEMP/seed.json"
           printf '%s  %s\n' c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079 "$RUNNER_TEMP/seed.json" | sha256sum -c -
           RECOVERY_SEED_FILE="$RUNNER_TEMP/seed.json" python3 -B -m unittest -v test_recovery_operational test_recovery_standing test_recovery_workflow
+      - name: Read-only FIX02 repository identity probe
+        if: github.head_ref == 'echo/recovery-fix02'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PY'
+          import os
+          from recovery_git import verify_repository
+          for locator in ('BeerBelgio/DataBrag', 'BeerBelgio/Digital-EcoSystem', 'BeerBelgio/DiGEST'):
+              verify_repository(locator, os.environ['GH_TOKEN'])
+              print('FIX02 AUTHENTICATED IDENTITY PASS', locator)
+          PY
