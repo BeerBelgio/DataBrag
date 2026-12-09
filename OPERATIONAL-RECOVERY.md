@@ -70,3 +70,20 @@ has expired, keep the affected observation in review. Reconcile from the same
 source checkpoint on the next notification or by an authorized owner
 reconciliation. Do not copy raw log archives to storage. Revocation includes
 cancelling any jobs already in flight and verifying the last-good refs.
+
+
+## Standing key scope — prospective qualification
+
+The existing DES-STANDING/1 envelope permits an empty `keys` map only when
+the union of authorized routes is a nonempty subset of merge and release.
+The merge route remains DES-only. These routes rely on their independent
+workflow evidence, not on a personal signing key. Any commit, pages, or
+collaboration route (including a mixed grant) still requires valid nonempty
+personal key configuration. This does not broaden author attribution or
+replace a missing signature with an owner push.
+
+A valid grant is not a coverage proof: the accepted observational migration
+authority has null boundary proofs. Keep all six historical counters frozen
+until a separately reviewed disjoint boundary and adoption are authorized.
+Keyless DES merge is the first proposed scope; release, other routes and
+activation remain HOLD. No real grant is issued by this change.
