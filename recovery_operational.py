@@ -54,7 +54,8 @@ def permitted(source, kind, native):
 
 def authority(raw, trusted_pin):
     a = parse(raw, trusted_pin, limit=256 * 1024)
-    fields(a, 'schema seed des_head frontier bounds decisions local')
+    fields(a, 'schema seed des_head frontier bounds decisions local' +
+           (' merge_boundary' if 'merge_boundary' in a else ''))
     require(a['schema'] == POLICY and a['seed'] == FC08_PIN, 'authority contract')
     oid(a['des_head'])
     require(set(a['frontier']) == set(ALLOWED), 'frontier inventory')
@@ -71,6 +72,20 @@ def authority(raw, trusted_pin):
             require(type(b[key]) is list and b[key] == sorted(set(b[key])), 'boundary identities')
             for item in b[key]:
                 hex64(item)
+    if 'merge_boundary' in a:
+        boundary = a['merge_boundary']
+        fields(boundary, 'schema frontier start historical')
+        require(boundary['schema'] == 'des-merges-boundary/1' and
+                boundary['frontier'] == a['frontier']['1478953693'], 'MERGES boundary binding')
+        oid(boundary['start'])
+        require(type(boundary['historical']) is dict, 'MERGES historical inventory')
+        for native, proof in boundary['historical'].items():
+            number_id(native)
+            hex64(proof)
+        bound = a['bounds']['MERGES']
+        require(bound['proof'] == sha(encode(boundary)) and not bound['covered'] and
+                set(bound['represented']) <= {group('1478953693', 'pr', native)
+                                              for native in boundary['historical']}, 'MERGES boundary proof')
     keys = set()
     for row in a['decisions']:
         fields(row, 'fact disposition proof')
@@ -101,6 +116,68 @@ def fact(source, kind, native, group, proof, status):
 
 def group(source, kind, native):
     return sha(encode([source, kind, native]))
+
+
+
+def merge_domain(adapter, boundary, head, rows):
+    """Complete first-parent graph and stable PR inventory, not timestamps."""
+    frontier, start = boundary['frontier'], boundary['start']
+    graph = {}
+    if head != frontier:
+        commits, meta = adapter.pages(adapter.base + '/compare/' + frontier + '...' + head,
+                                      envelope='commits', key='sha')
+        require(meta['base_commit']['sha'] == meta['merge_base_commit']['sha'] == frontier and
+                meta['status'] == 'ahead' and meta['behind_by'] == 0 and
+                meta['ahead_by'] == meta['total_commits'] == len(commits), 'MERGES graph coverage')
+        for commit in commits:
+            key = commit['sha']
+            oid(key)
+            parents = [parent['sha'] for parent in commit['parents']]
+            require(parents and key not in graph and key != frontier, 'MERGES graph object')
+            for parent in parents:
+                oid(parent)
+            graph[key] = parents
+    chain = []
+    cursor = head
+    while cursor != frontier:
+        require(cursor in graph and cursor not in chain, 'MERGES first-parent coverage')
+        chain.append(cursor)
+        cursor = graph[cursor][0]
+    require(start == frontier or start in chain, 'MERGES exercise anchor')
+    prospective_chain = chain if start == frontier else chain[:chain.index(start)]
+    transition_chain = set(chain) - set(prospective_chain)
+    new_merges = {commit for commit in prospective_chain if len(graph[commit]) != 1}
+    bridge_merges = {commit for commit in transition_chain if len(graph[commit]) != 1}
+    historical = boundary['historical']
+    seen_history, seen_new, seen_bridge, seen_native, seen_merges = set(), set(), set(), set(), set()
+    eligible = set()
+    for row in rows:
+        if row['base']['ref'] != 'main' or not row['merged_at']:
+            continue
+        native, merged = str(row['id']), row['merge_commit_sha']
+        number_id(native)
+        oid(merged)
+        require(native not in seen_native and merged not in seen_merges, 'MERGES duplicate identity')
+        seen_native.add(native)
+        seen_merges.add(merged)
+        evidence = [native, row['number'], row['base']['sha'], row['head']['sha'], merged, row['merged_at']]
+        proof = sha(encode(evidence))
+        if native in historical:
+            require(proof == historical[native] and merged not in prospective_chain,
+                    'MERGES historical fact drift')
+            seen_history.add(native)
+            if merged in graph:
+                require(merged in bridge_merges and graph[merged] == [row['base']['sha'], row['head']['sha']],
+                        'MERGES transition lineage')
+                seen_bridge.add(merged)
+            continue
+        require(merged in new_merges and graph[merged] == [row['base']['sha'], row['head']['sha']],
+                'MERGES prospective lineage')
+        seen_new.add(merged)
+        eligible.add(native)
+    require(seen_history == set(historical) and seen_new == new_merges and seen_bridge == bridge_merges,
+            'MERGES incomplete inventory')
+    return eligible
 
 
 def github_facts(adapter, kind, frontier, *, rules=None, signatures=None, workflow=None,
@@ -146,6 +223,8 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None, workfl
         require(kind == 'run', 'source kind')
         route = adapter.base + f'/actions/workflows/{pages_workflow}/runs'
         rows = adapter.stable(lambda: adapter.pages(route, envelope='workflow_runs')[0])
+    boundary = migration.get('merge_boundary') if migration and kind == 'pr' else None
+    domain = merge_domain(adapter, boundary, head, rows) if boundary else None
     out, assessments = [], {}
     for row in rows:
         native = row['sha'] if kind == 'commit' else str(row['id'])
@@ -184,7 +263,9 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None, workfl
                 assessments[sha(encode(item))] = dict(
                     verdict='PARENT', proof=group(source, 'commit', identity), rule='qualified-pages')
         if (workflow and standing_rules and kind == 'pr' and
+                (domain is None or native in domain) and
                 instant(row['merged_at']) >= instant(standing_rules['valid_from']) and
+                (domain is None or instant(row['merged_at']) < instant(standing_rules['expires'])) and
                 'merge' in standing_rules['sources'].get(source, ()) and
                 migration['bounds']['MERGES']['proof'] is not None and
                 item['group'] not in migration['bounds']['MERGES']['represented']):
@@ -241,7 +322,10 @@ def read_state(files):
     state = unseal(files[STATE_PATH])
     base_fields = 'schema authority cutover scopes local snapshot public_head public_pin credits review'
     extra = (' workflow_evidence' if 'workflow_evidence' in state else '')
-    fields(state, (base_fields + ' standing assessments' if 'standing' in state else base_fields) + extra)
+    fields(state, (base_fields + ' standing assessments' if 'standing' in state else base_fields) + extra +
+           (' merge_boundary' if 'merge_boundary' in state else ''))
+    if 'merge_boundary' in state:
+        hex64(state['merge_boundary'])
     if extra:
         fields(state['workflow_evidence'], 'decisions collaboration')
         for fp, proof in state['workflow_evidence']['decisions'].items():
@@ -318,8 +402,12 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
     """Only minimized facts are durable. Policy evidence comes from independent DES authority."""
     baseline = _informational(seed, FC08_PIN)
     cutoff = sha(encode(dict(seed=a['seed'], frontier=a['frontier'])))
+    boundary = a.get('merge_boundary')
+    boundary_pin = sha(encode(boundary)) if boundary else None
     if files:
         prior = read_state(files)
+        require('merge_boundary' not in prior or prior['merge_boundary'] == boundary_pin,
+                'MERGES boundary changed; checkpoint held')
         require(prior['cutover'] == cutoff, 'cutover changed')
         scopes, local = deepcopy(prior['scopes']), prior['local']
         require(standing is not None or 'standing' not in prior, 'standing authority revoked; checkpoint held')
@@ -340,6 +428,8 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
     wanted = [(rid, kind) for rid in sorted(ALLOWED) for kind in ALLOWED[rid]]
     if notice:
         require(not rules or same_grant, 'new standing authority requires owner reconciliation')
+        require(not boundary or (prior and prior.get('merge_boundary') == boundary_pin and prior['authority'] == pin),
+                'MERGES boundary requires owner reconciliation')
         fields(notice, 'source kind native')
         route_kind = {'pages-head': 'run', 'collaboration': 'commit'}.get(notice['kind'], notice['kind'])
         selected = notice['source'], route_kind
@@ -409,6 +499,41 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
         accepted = credits[name]
         require(not set(accepted).intersection(bound['represented']), 'migration boundary overlaps credited group')
         selected = [r for r in rows if metric_name(r) == name and r['status'] == 'candidate']
+
+        if name == 'MERGES' and boundary:
+            historical = boundary['historical']
+            history_review = sum(r['native'] in historical and r['group'] not in bound['represented']
+                                 for r in selected)
+            prospective = {sha(encode(r)): r for r in selected if r['native'] not in historical}
+            active = (workflow is not None and rules and 'merge' in rules['sources'].get('1478953693', ()) and
+                      ('1478953693', 'pr') in wanted)
+            by_group = {r['group']: fp for fp, r in prospective.items()}
+            require(all(by_group.get(key) == value['fact'] for key, value in accepted.items()),
+                    'MERGES credited fact drift')
+            pending = {fp for fp, r in prospective.items() if r['group'] not in accepted}
+            qualified = {fp for fp in pending if active and assessments.get(fp, {}).get('verdict') == 'ELIGIBLE'
+                         and assessments[fp]['rule'] == 'workflow-merge'
+                         and fp in records['decisions'] and 'merge' in records['decisions'][fp]}
+            # Entire prospective domain must be covered and qualified. A single
+            # unresolved fact holds the prior value; no partial adoption.
+            complete = active and pending == qualified
+            if complete:
+                for fp in sorted(qualified):
+                    r = prospective[fp]
+                    accepted[r['group']] = dict(fact=fp, decision=sha(encode([standing_pin, assessments[fp]])),
+                                               native=group(r['source'], r['kind'], r['native']))
+                pending.clear()
+            review[name] = history_review + len(pending)
+            base = dict(baseline['metrics'][name]['baseline'], policy=POLICY)
+            if complete:
+                groups = sorted(accepted)
+                metrics[name] = metric(base['value'] + len(groups), 'BASELINE_DELTA', base['scope'],
+                                       [bound, groups], baseline=base, delta=len(groups))
+            elif old and old['metrics'][name]['mode'] == 'BASELINE_DELTA':
+                metrics[name] = old['metrics'][name]
+            else:
+                metrics[name] = metric(base['value'], 'BASELINE_ONLY', base['scope'], base, baseline=base)
+            continue
         # A reviewed manifest binds the entire prospective fact set. A changed
         # observation can remain in review without revoking an earlier decision.
         prospective = {sha(encode(r)): r for r in selected if r['group'] not in bound['represented']}
@@ -476,6 +601,8 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
     state = dict(schema=POLICY, authority=pin, cutover=cutoff, scopes=scopes, local=local,
                  snapshot=sha(output), public_head=prior['public_head'] if prior else FC08_COMMIT,
                  public_pin=prior['public_pin'] if prior else FC08_PIN, credits=credits, review=review)
+    if boundary:
+        state['merge_boundary'] = boundary_pin
     if rules:
         state.update(standing=standing_pin, assessments=assessments)
     if workflow or (prior and 'workflow_evidence' in prior):
@@ -484,7 +611,9 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
         def observed(s):
             return {rid:{k:(cell['head'], cell['facts'], cell.get('retired', [])) for k, cell in inventory.items()}
                     for rid, inventory in s['scopes'].items()}
-        if (observed(state) == observed(prior) and
+        if (state.get('merge_boundary') == prior.get('merge_boundary') and
+                state.get('workflow_evidence') == prior.get('workflow_evidence') and
+                observed(state) == observed(prior) and
                 all(state[key] == prior[key] for key in ('local', 'credits', 'review')) and state.get('assessments') == prior.get('assessments')):
             return files
     candidate = {STATE_PATH: sealed(state), SNAPSHOT: output}
