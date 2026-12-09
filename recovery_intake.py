@@ -35,7 +35,8 @@ def context(event, env):
         require(sender == '310602177', 'owner reconciliation required')
         return None
     require(sender == env.get('RECOVERY_INTAKE_SENDER_ID') and selected['source'] in ALLOWED and
-            selected['kind'] in ALLOWED[selected['source']], 'untrusted notice')
+            (selected['kind'] in ALLOWED[selected['source']] or
+             selected['kind'] == 'pages-head' and 'run' in ALLOWED[selected['source']]), 'untrusted notice')
     return selected
 
 

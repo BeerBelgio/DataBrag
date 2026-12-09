@@ -9,7 +9,7 @@ from fixture import A, B, OLD, Mock, commit, pr
 from memory import Blocked
 from recovery_git import GitFiles, sealed
 from recovery_intake import context, publish_successor, shadow_cycle
-from recovery_operational import (ALLOWED, DES_REGISTRY_CANDIDATE, FC08_PIN, HISTORY, SNAPSHOT,
+from recovery_operational import (ALLOWED, DES_REGISTRY_CANDIDATE, FC08_PIN, HISTORY, PAGES_WORKFLOWS, SNAPSHOT,
                                   STATE_PATH, authority, read_state)
 from snapshot_output import git
 from snapshot_provider import encode, sha
@@ -25,6 +25,9 @@ class Sources:
         for rid, (locator, _) in DES_REGISTRY_CANDIDATE.items():
             repo = Mock()
             repo.repo.update(id=int(rid), full_name=locator, private=False)
+            if rid in PAGES_WORKFLOWS:
+                for row in repo.runs:
+                    row['workflow_id'] = PAGES_WORKFLOWS[rid]
             self.items[locator] = repo
         self.des = self.items['BeerBelgio/Digital-EcoSystem']
         self.des.prs = [pr(91, OLD, merged_at=OLD, merge_commit_sha=B, closed_at=OLD,
@@ -34,9 +37,13 @@ class Sources:
         u = urlsplit(target)
         repo = '/'.join(u.path.split('/')[2:4])
         args = {k: int(v[0]) if k in ('page','per_page') else v[0] for k, v in parse_qs(u.query).items()}
-        response = self.items[repo].get(u.path.replace('/repos/'+repo, '/repos/demo/project', 1), args)
+        original = u.path.replace('/repos/'+repo, '/repos/demo/project', 1)
+        route = original
+        if '/actions/workflows/' in route:
+            route = '/repos/demo/project/actions/runs'
+        response = self.items[repo].get(route, args)
         return Wire(response.status, {'Content-Type':'application/json',
-                                      'Link':response.link.replace('/repos/demo/project','/repos/'+repo)},
+                                      'Link':response.link.replace(route, u.path)},
                     encode(response.body))
 
     def rest(self):

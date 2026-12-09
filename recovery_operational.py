@@ -27,6 +27,9 @@ ALLOWED = {
 }
 
 
+PAGES_WORKFLOWS = {'1366402920': 355928915, '1383674086': 365848393, '1427040556': 390569397}
+
+
 def oid(value):
     require(type(value) is str and re.fullmatch('[a-f0-9]{40}', value), 'invalid commit')
 
@@ -124,7 +127,8 @@ def github_facts(adapter, kind, frontier):
         rows, _ = adapter.pages(adapter.base + '/pulls', state='all', sort='updated', direction='desc')
     else:
         require(kind == 'run', 'source kind')
-        rows, _ = adapter.pages(adapter.base + '/actions/runs', envelope='workflow_runs')
+        rows, _ = adapter.pages(adapter.base + f'/actions/workflows/{PAGES_WORKFLOWS[source]}/runs',
+                                envelope='workflow_runs')
     out = []
     for row in rows:
         native = row['sha'] if kind == 'commit' else str(row['id'])
@@ -145,7 +149,8 @@ def github_facts(adapter, kind, frontier):
                         row['merge_commit_sha'], row['merged_at']]
             identity = native
         else:
-            if row['name'] != 'pages build and deployment' or row['head_branch'] != 'main':
+            require(row['workflow_id'] == PAGES_WORKFLOWS[source], 'unexpected Pages workflow')
+            if row['head_branch'] != 'main':
                 continue
             status = 'candidate' if row['conclusion'] == 'success' and row['status'] == 'completed' else 'support'
             evidence = [native, row['head_sha'], row['workflow_id'], row['run_attempt'], row['conclusion']]
@@ -228,8 +233,11 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at):
     wanted = [(rid, kind) for rid in sorted(ALLOWED) for kind in ALLOWED[rid]]
     if notice:
         fields(notice, 'source kind native')
-        selected = notice['source'], notice['kind']
-        permitted(*selected, notice['native'])
+        selected = notice['source'], 'run' if notice['kind'] == 'pages-head' else notice['kind']
+        if notice['kind'] == 'pages-head':
+            oid(notice['native'])
+        else:
+            permitted(*selected, notice['native'])
         require(selected in wanted, 'notice source')
         wanted = [item for item in wanted if item[0] == selected[0]]
     for rid, kind in wanted:
@@ -245,8 +253,13 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at):
                         ancestry['base_commit']['sha'] == previous['head'], 'observed anchor regressed')
         scopes[rid][kind] = dict(head=head, at=at, facts=rows)
     if notice and notice['kind'] != 'release':
-        observed = scopes[notice['source']][notice['kind']]['facts']
-        require(any(row['native'] == notice['native'] for row in observed), 'notice fact not found; reconcile')
+        observed = scopes[selected[0]][selected[1]]['facts']
+        if notice['kind'] == 'pages-head':
+            expected_group = group(selected[0], 'run', notice['native'])
+            require(any(row['group'] == expected_group and row['status'] == 'candidate' for row in observed),
+                    'Pages success not observed; reconcile')
+        else:
+            require(any(row['native'] == notice['native'] for row in observed), 'notice fact not found; reconcile')
 
     seen = {(r['source'], r['kind'], r['native']): r for r in local}
     for item in a['local']:
@@ -314,6 +327,13 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at):
     state = dict(schema=POLICY, authority=pin, cutover=cutoff, scopes=scopes, local=local,
                  snapshot=sha(output), public_head=prior['public_head'] if prior else FC08_COMMIT,
                  public_pin=prior['public_pin'] if prior else FC08_PIN, credits=credits, review=review)
+    if same and state['authority'] == prior['authority']:
+        def observed(s):
+            return {rid:{k:(cell['head'], cell['facts']) for k, cell in inventory.items()}
+                    for rid, inventory in s['scopes'].items()}
+        if (observed(state) == observed(prior) and
+                all(state[key] == prior[key] for key in ('local', 'credits', 'review'))):
+            return files
     candidate = {STATE_PATH: sealed(state), SNAPSHOT: output}
     read_state(candidate)
     return candidate
