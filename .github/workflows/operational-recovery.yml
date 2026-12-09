@@ -29,4 +29,4 @@ jobs:
           git -C "$RUNNER_TEMP/accepted-seed" -c http.followRedirects=false fetch --depth=1 --no-tags https://github.com/BeerBelgio/DataBrag.git 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
           git -C "$RUNNER_TEMP/accepted-seed" show FETCH_HEAD:snapshots/current.json > "$RUNNER_TEMP/seed.json"
           printf '%s  %s\n' c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079 "$RUNNER_TEMP/seed.json" | sha256sum -c -
-          RECOVERY_SEED_FILE="$RUNNER_TEMP/seed.json" python3 -B -m unittest -v test_recovery_operational
+          RECOVERY_SEED_FILE="$RUNNER_TEMP/seed.json" python3 -B -m unittest -v test_recovery_operational test_recovery_standing

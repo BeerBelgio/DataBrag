@@ -3,7 +3,6 @@ import base64
 import json
 import os
 from pathlib import Path
-from datetime import datetime, timezone
 
 from fc08_github_writer import URL
 from memory import require
@@ -11,6 +10,7 @@ from operational_snapshot import catalog_from_des
 from recovery_git import GitFiles, github_workspace, sealed, unseal, verify_repository
 from recovery_operational import (ALLOWED, DES_REGISTRY_CANDIDATE, FC08_COMMIT, FC08_PIN, PROVIDER_ID,
                                   SNAPSHOT, STATE_PATH, STORAGE, authority, prepare, read_state)
+from recovery_standing import GitHubSignatures, configured, now
 from snapshot_provider import sha
 from transport import Rest
 
@@ -64,10 +64,14 @@ def load_seed(work, url, git):
     return files[SNAPSHOT]
 
 
-def shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at):
+def shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at, *,
+                 standing=None, signatures=None, before_save=None):
     tip, files = storage.current()
-    candidate = prepare(files, seed, a, pin, transport, notice, catalog, at)
+    candidate = prepare(files, seed, a, pin, transport, notice, catalog, at,
+                        standing=standing, signatures=signatures)
     state = read_state(candidate)
+    if before_save is not None:
+        before_save()
     head = storage.save(tip, candidate)
     return head, candidate[SNAPSHOT], state
 
@@ -97,7 +101,13 @@ def main():
     notice = context(json.loads(Path(e['GITHUB_EVENT_PATH']).read_bytes()), e)
     pin = e['RECOVERY_AUTHORITY_SHA256']
     a = authority(base64.b64decode(e['RECOVERY_AUTHORITY_B64'], validate=True), pin)
-    at = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+    at = now()
+    standing = configured(e, pin, at)
+    signatures = GitHubSignatures(e['GH_TOKEN']) if standing else None
+
+    def before_save():
+        require(configured(e, pin, now()) == standing, 'standing authority changed')
+
     with github_workspace('BeerBelgio/DataBrag', e['GH_TOKEN']) as (work, url, git):
         require(url == URL, 'provider locator')
         storage = GitFiles(work, url, git, STORAGE, (STATE_PATH, SNAPSHOT))
@@ -109,16 +119,20 @@ def main():
         des = Adapter(transport, '1478953693', 'BeerBelgio/Digital-EcoSystem')
         require(des.head() == catalog_head, 'catalog is no longer current')
         seed = load_seed(work, url, git)
-        head, raw, state = shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at)
+        head, raw, state = shadow_cycle(storage, seed, a, pin, transport, notice, catalog, at,
+                                        standing=standing, signatures=signatures, before_save=before_save)
         if e['RECOVERY_MODE'] == 'live':
             output = GitFiles(work, url, git, 'refs/heads/snapshot-output', (SNAPSHOT,))
+            before_save()
             head = publish_successor(storage, output, head, raw, state)
         with github_workspace('BeerBelgio/DiGEST') as (rw, ru, rg):
             renderer = GitFiles(rw, ru, rg, 'refs/heads/recovery-shadow',
                                 ('processed.json', 'spatophillium.svg'))
             _, rendered = renderer.current()
         observed = unseal(rendered['processed.json']) if rendered else {}
-        needs_dispatch = (observed.get('snapshot'), observed.get('authority')) != (state['snapshot'], pin)
+        standing_pin = state.get('standing', '')
+        needs_dispatch = (observed.get('snapshot'), observed.get('authority'), observed.get('standing', '')) != (
+            state['snapshot'], pin, standing_pin)
         # In live mode the profile job might need to resume after a completed render.
         needs_dispatch = needs_dispatch or e['RECOVERY_MODE'] == 'live'
         with open(e['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
@@ -126,7 +140,9 @@ def main():
             print('commit=' + head, file=stream)
             print('pin=' + state['snapshot'], file=stream)
             print('authority=' + pin, file=stream)
-        print('Storage readback; HTTP requests:', transport.requests)
+            print('standing=' + standing_pin, file=stream)
+        print('Storage readback; REST requests:', transport.requests,
+              'signature queries:', signatures.requests if signatures else 0)
 
 
 if __name__ == '__main__':

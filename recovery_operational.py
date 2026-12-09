@@ -1,4 +1,5 @@
 """Bounded public-state acquisition and projection. No private archive input."""
+from copy import deepcopy
 import re
 
 from adapters import Adapter
@@ -7,6 +8,7 @@ from memory import instant, require
 from operational_snapshot import DES_REGISTRY_CANDIDATE, HISTORICAL, _validate, ident, parse
 from recovery_cycle import snapshot_projection
 from recovery_git import sealed, unseal
+from recovery_standing import classify_commit
 from snapshot_provider import encode, fields, hex64, sha
 from fc08_github_writer import _informational
 
@@ -100,13 +102,14 @@ def group(source, kind, native):
     return sha(encode([source, kind, native]))
 
 
-def github_facts(adapter, kind, frontier):
+def github_facts(adapter, kind, frontier, *, rules=None, signatures=None):
     """Bound observations to one allowed source and kind, with Git ancestry proof."""
     source = adapter.repo
     before = adapter.guard()['payload']
     require(before['full_name'] == DES_REGISTRY_CANDIDATE[source][0] and
             before['private'] is False and before['default_branch'] == 'main', 'source drift')
     head = adapter.head()
+    first_parent = set()
     if kind == 'commit':
         if head == frontier:
             rows = []
@@ -120,16 +123,24 @@ def github_facts(adapter, kind, frontier):
             # Git compare establishes reachability from the independently pinned
             # frontier. Side-branch parents can already be in the frontier history.
             require(head in graph and frontier not in graph, 'commit coverage')
+            if rules:
+                cursor = head
+                while cursor != frontier:
+                    require(cursor in graph and cursor not in first_parent and graph[cursor],
+                            'first-parent coverage')
+                    first_parent.add(cursor)
+                    cursor = graph[cursor][0]
     elif kind == 'release':
         route = adapter.base + '/releases'
-        rows, _ = adapter.pages(route)
+        rows = adapter.stable(lambda: adapter.pages(route)[0])
     elif kind == 'pr':
-        rows, _ = adapter.pages(adapter.base + '/pulls', state='all', sort='updated', direction='desc')
+        rows = adapter.stable(lambda: adapter.pages(
+            adapter.base + '/pulls', state='all', sort='updated', direction='desc')[0])
     else:
         require(kind == 'run', 'source kind')
-        rows, _ = adapter.pages(adapter.base + f'/actions/workflows/{PAGES_WORKFLOWS[source]}/runs',
-                                envelope='workflow_runs')
-    out = []
+        route = adapter.base + f'/actions/workflows/{PAGES_WORKFLOWS[source]}/runs'
+        rows = adapter.stable(lambda: adapter.pages(route, envelope='workflow_runs')[0])
+    out, assessments = [], {}
     for row in rows:
         native = row['sha'] if kind == 'commit' else str(row['id'])
         if kind == 'commit':
@@ -155,9 +166,34 @@ def github_facts(adapter, kind, frontier):
             status = 'candidate' if row['conclusion'] == 'success' and row['status'] == 'completed' else 'support'
             evidence = [native, row['head_sha'], row['workflow_id'], row['run_attempt'], row['conclusion']]
             identity = row['head_sha']
-        out.append(fact(source, kind, native, group(source, kind, identity), sha(encode(evidence)), status))
+        item = fact(source, kind, native, group(source, kind, identity), sha(encode(evidence)), status)
+        if rules and kind == 'commit':
+            verdict, proof = classify_commit(row, source=source, on_first_parent=native in first_parent,
+                                             doc=rules, lookup=signatures)
+            if verdict != 'EXCLUDED':
+                item['status'] = 'candidate'
+            assessments[sha(encode(item))] = dict(verdict=verdict, proof=proof, rule='owner-signed-commit')
+        elif rules and kind == 'run' and status == 'candidate':
+            if row['run_attempt'] == 1 and (row.get('head_repository') or {}).get('id') == int(source):
+                assessments[sha(encode(item))] = dict(
+                    verdict='PARENT', proof=group(source, 'commit', identity), rule='qualified-pages')
+        out.append(item)
     require(adapter.head() == head and adapter.guard()['payload'] == before, 'source moved during observation')
-    return head, sorted(out, key=lambda x: x['native'])
+    return head, sorted(out, key=lambda x: x['native']), assessments
+
+
+def retain(previous, rows, *, incremental):
+    """Keep minimized facts and distinguish disappearance from mutation."""
+    before = {item['native']: item for item in previous['facts']} if previous else {}
+    active = dict(before) if incremental else {}
+    active.update((item['native'], item) for item in rows)
+    retired = {sha(encode(item)): item for item in previous.get('retired', [])} if previous else {}
+    for native, old in before.items():
+        new = active.get(native)
+        if old != new:
+            record = dict(observation=old, reason='ABSENT' if new is None else 'MODIFIED')
+            retired[sha(encode(record))] = record
+    return [active[key] for key in sorted(active)], [retired[key] for key in sorted(retired)]
 
 
 def metric_name(row):
@@ -178,7 +214,20 @@ def validate_snapshot(raw, pin):
 
 def read_state(files):
     state = unseal(files[STATE_PATH])
-    fields(state, 'schema authority cutover scopes local snapshot public_head public_pin credits review')
+    base_fields = 'schema authority cutover scopes local snapshot public_head public_pin credits review'
+    fields(state, base_fields + ' standing assessments' if 'standing' in state else base_fields)
+    if 'standing' in state:
+        hex64(state['standing'])
+        for fp, assessment in state['assessments'].items():
+            hex64(fp)
+            fields(assessment, 'verdict proof rule')
+            require(assessment['rule'] in ('owner-signed-commit', 'qualified-pages') and
+                    assessment['verdict'] in ('ELIGIBLE', 'REVIEW', 'EXCLUDED', 'PARENT'), 'standing result')
+            if assessment['verdict'] in ('ELIGIBLE', 'PARENT'):
+                hex64(assessment['proof'])
+            else:
+                require(assessment['proof'] in ('bot', 'lineage-or-account', 'mixed-or-unknown',
+                                                'no-signature', 'signature-not-authorized'), 'review code')
     require(state['schema'] == POLICY, 'state version')
     for key in ('authority', 'cutover', 'snapshot'):
         hex64(state[key])
@@ -198,7 +247,14 @@ def read_state(files):
     for rid, inventory in state['scopes'].items():
         require(rid in ALLOWED and set(inventory) <= set(ALLOWED[rid]), 'state source scope')
         for kind, scope in inventory.items():
-            fields(scope, 'head at facts')
+            fields(scope, 'head at facts retired' if 'retired' in scope else 'head at facts')
+            for record in scope.get('retired', []):
+                fields(record, 'observation reason')
+                require(record['reason'] in ('ABSENT', 'MODIFIED'), 'invalid observation history')
+                historical = record['observation']
+                fields(historical, 'source kind native group proof status')
+                require((rid, kind) == (historical['source'], historical['kind']), 'historical source scope')
+                fact(**historical)
             oid(scope['head'])
             instant(scope['at'])
             for row in scope['facts']:
@@ -218,20 +274,29 @@ def read_state(files):
     return state
 
 
-def prepare(files, seed, a, pin, transport, notice, catalog, at):
+def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=None, signatures=None):
     """Only minimized facts are durable. Policy evidence comes from independent DES authority."""
     baseline = _informational(seed, FC08_PIN)
     cutoff = sha(encode(dict(seed=a['seed'], frontier=a['frontier'])))
     if files:
         prior = read_state(files)
         require(prior['cutover'] == cutoff, 'cutover changed')
-        scopes, local = prior['scopes'], prior['local']
+        scopes, local = deepcopy(prior['scopes']), prior['local']
+        require(standing is not None or 'standing' not in prior, 'standing authority revoked; checkpoint held')
     else:
         prior = None
         require(not notice, 'bootstrap requires reconcile')
         scopes, local = {}, []
+    rules, standing_pin = standing if standing is not None else (None, None)
+    if rules:
+        require(signatures is not None and rules['migration'] == pin and
+                instant(rules['valid_from']) <= instant(at) < instant(rules['expires']),
+                'standing authority inactive')
+    same_grant = rules and prior is not None and prior.get('standing') == standing_pin
+    assessments = dict(prior.get('assessments', {})) if same_grant else {}
     wanted = [(rid, kind) for rid in sorted(ALLOWED) for kind in ALLOWED[rid]]
     if notice:
+        require(not rules or same_grant, 'new standing authority requires owner reconciliation')
         fields(notice, 'source kind native')
         selected = notice['source'], 'run' if notice['kind'] == 'pages-head' else notice['kind']
         if notice['kind'] == 'pages-head':
@@ -242,16 +307,23 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at):
         wanted = [item for item in wanted if item[0] == selected[0]]
     for rid, kind in wanted:
         adapter = Adapter(transport, rid, DES_REGISTRY_CANDIDATE[rid][0], max_pages=20)
-        head, rows = github_facts(adapter, kind, a['frontier'][rid])
         previous = scopes.setdefault(rid, {}).get(kind)
+        enabled = rules and ('commit' if kind == 'commit' else 'pages') in rules['sources'].get(rid, ())
+        enabled = enabled and kind in ('commit', 'run')
+        incremental = kind == 'commit' and previous is not None and (not enabled or same_grant)
+        anchor = previous['head'] if incremental else a['frontier'][rid]
+        head, rows, found = github_facts(adapter, kind, anchor,
+                                        rules=rules if enabled else None, signatures=signatures)
         if previous is not None:
             require(instant(at) >= instant(previous['at']), 'observation clock regressed')
-            if previous['head'] != head:
+            if previous['head'] != head and not incremental:
                 _, ancestry = adapter.pages(adapter.base + '/compare/' + previous['head'] + '...' + head,
                                             envelope='commits', key='sha')
                 require(ancestry['status'] == 'ahead' and ancestry['behind_by'] == 0 and
                         ancestry['base_commit']['sha'] == previous['head'], 'observed anchor regressed')
-        scopes[rid][kind] = dict(head=head, at=at, facts=rows)
+        kept, retired = retain(previous, rows, incremental=incremental)
+        scopes[rid][kind] = dict(head=head, at=at, facts=kept, retired=retired)
+        assessments.update(found)
     if notice and notice['kind'] != 'release':
         observed = scopes[selected[0]][selected[1]]['facts']
         if notice['kind'] == 'pages-head':
@@ -271,7 +343,7 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at):
     rows = local + [row for inventory in scopes.values() for cell in inventory.values() for row in cell['facts']]
     decisions = {r['fact']: r for r in a['decisions']}
     metrics, review = {}, {}
-    credits = prior['credits'] if prior else {name:{} for name in HISTORICAL}
+    credits = deepcopy(prior['credits']) if prior else {name:{} for name in HISTORICAL}
     old = validate_snapshot(files[SNAPSHOT], prior['snapshot']) if prior else None
     for name in HISTORICAL:
         bound = a['bounds'][name]
@@ -283,17 +355,33 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at):
         prospective = {sha(encode(r)): r for r in selected if r['group'] not in bound['represented']}
         approved = (set(prospective) == set(bound['covered']) and
                     set(prospective) <= decisions.keys() and bound['proof'] is not None)
-        review[name] = sum(fp not in decisions or not approved for fp in prospective)
+        pending = set(prospective)
+        added = False
+        for fp, r in sorted(prospective.items()):
+            ordinary = assessments.get(fp)
+            if ordinary and ordinary['verdict'] == 'EXCLUDED':
+                pending.discard(fp)
+                continue
+            if (ordinary and bound['proof'] is not None and
+                    (ordinary['verdict'] == 'ELIGIBLE' or
+                     ordinary['verdict'] == 'PARENT' and ordinary['proof'] in credits['COMMITS'])):
+                decision_pin = sha(encode([standing_pin, ordinary]))
+            elif approved and decisions[fp]['disposition'] == 'ELIGIBLE':
+                decision_pin = decisions[fp]['proof']
+            else:
+                if approved or r['group'] in accepted and accepted[r['group']]['fact'] == fp:
+                    pending.discard(fp)
+                continue
+            pending.discard(fp)
+            identity = group(r['source'], r['kind'], r['native'])
+            require(not any(previous['native'] == identity and key != r['group']
+                            for key, previous in accepted.items()), 'native identity changed credit group')
+            if r['group'] not in accepted:
+                accepted[r['group']] = dict(fact=fp, decision=decision_pin, native=identity)
+                added = True
+        review[name] = len(pending)
         base = dict(baseline['metrics'][name]['baseline'], policy=POLICY)
-        if approved:
-            for fp, r in sorted(prospective.items()):
-                decision = decisions[fp]
-                if decision['disposition'] == 'ELIGIBLE':
-                    identity = group(r['source'], r['kind'], r['native'])
-                    require(not any(previous['native'] == identity and key != r['group']
-                                    for key, previous in accepted.items()), 'native identity changed credit group')
-                    proof = dict(fact=fp, decision=decision['proof'], native=identity)
-                    accepted.setdefault(r['group'], proof)
+        if approved or added:
             groups = sorted(accepted)
             metrics[name] = metric(base['value'] + len(groups), 'BASELINE_DELTA', base['scope'],
                                    [bound, groups], baseline=base, delta=len(groups))
@@ -327,12 +415,14 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at):
     state = dict(schema=POLICY, authority=pin, cutover=cutoff, scopes=scopes, local=local,
                  snapshot=sha(output), public_head=prior['public_head'] if prior else FC08_COMMIT,
                  public_pin=prior['public_pin'] if prior else FC08_PIN, credits=credits, review=review)
-    if same and state['authority'] == prior['authority']:
+    if rules:
+        state.update(standing=standing_pin, assessments=assessments)
+    if same and state['authority'] == prior['authority'] and state.get('standing') == prior.get('standing'):
         def observed(s):
-            return {rid:{k:(cell['head'], cell['facts']) for k, cell in inventory.items()}
+            return {rid:{k:(cell['head'], cell['facts'], cell.get('retired', [])) for k, cell in inventory.items()}
                     for rid, inventory in s['scopes'].items()}
         if (observed(state) == observed(prior) and
-                all(state[key] == prior[key] for key in ('local', 'credits', 'review'))):
+                all(state[key] == prior[key] for key in ('local', 'credits', 'review')) and state.get('assessments') == prior.get('assessments')):
             return files
     candidate = {STATE_PATH: sealed(state), SNAPSHOT: output}
     read_state(candidate)
