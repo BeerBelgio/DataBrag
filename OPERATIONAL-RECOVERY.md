@@ -87,3 +87,23 @@ authority has null boundary proofs. Keep all six historical counters frozen
 until a separately reviewed disjoint boundary and adoption are authorized.
 Keyless DES merge is the first proposed scope; release, other routes and
 activation remain HOLD. No real grant is issued by this change.
+
+
+## Scoped MERGES boundary (candidate)
+
+The optional migration-authority field `merge_boundary` uses schema
+`des-merges-boundary/1` with `frontier`, `start`, and `historical` (native
+PR ID to minimized observation proof). Its canonical SHA-256 must equal
+`bounds.MERGES.proof`; covered is empty for this lane. Original migration
+frontier and represented groups are retained. The explicitly approved
+exercise start can include a transitional normative merge, without
+crediting that merge. Historical observations remain in review unless
+already represented. The new lane proves the complete first-parent range
+and its one-to-one PR inventory independently of timestamps, before
+workflow qualification. Missing graph/PR coverage or drift blocks.
+Missing evidence or out-of-grant events hold all new MERGES credit for
+the cycle and preserve last-good. The active merge route and workflow
+evidence are required even to qualify an empty delta. Checkpoints bind
+the boundary digest; removal or replacement is not implicit.
+Legacy migration envelopes and snapshot schemas are unchanged.
+No operational authority, config or credit is issued by this candidate.
