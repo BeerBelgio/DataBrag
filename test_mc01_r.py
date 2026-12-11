@@ -18,7 +18,7 @@ from fixture import A,B,release
 from adapters import Response
 
 R='1383674086'; CENTRAL='e'*40; RAW=b'trusted synthetic reusable bytes'; HASH=hashlib.sha256(RAW).hexdigest()
-PUBLISHED='2026-12-10T00:10:00Z'; CREATED='2026-12-10T00:11:00Z'; FINISH='2026-12-10T00:12:00Z'
+ZERO='2026-12-10T00:05:00Z'; PUBLISHED='2026-12-10T00:10:00Z'; CREATED='2026-12-10T00:11:00Z'; FINISH='2026-12-10T00:12:00Z'
 JOB='recovery / Record original release event'
 
 def cfg(r):
@@ -169,14 +169,14 @@ class Integration(unittest.TestCase):
                 oracle_inputs[r]=oracle(r,self.boundary[1],head,at,(events or {}).get(r,[]))
         return cycle(x.store,x.f.seed,x.f.a,x.f.pin,x.f.peer.rest(),None,x.f.catalog,at,{},
             candidate=self.grant,candidate_pin=pin(self.grant),boundaries=initial,standing=x.f.rules,signatures=lambda *_:None,workflow=x.f.workflow,
-            source_configs=self.configs,providers=self.providers,release_boundary=self.boundary,bootstraps=self.boots,enrollments=self.en,
+            source_configs=self.configs,providers=self.providers,release_boundary=self.boundary,bootstraps=self.boots,enrollments=self.en,release_transport=x.f.peer.rest(),
             original_providers={pin(e):self.providers[r] for r,(e,_) in self.en.items()},oracles=oracle_inputs)
     def publish(self):
         self.runrows[R]=[native_run(R)];self.providers[R].logs[177]=receipt(R)
         self.x.f.peer.items[LOCATORS[R]].releases.append(release(2,published_at=PUBLISHED))
     def test_actual_prepare_custody_hold_zero_increment_retention_replay(self):
         # First boundary/zero requires independent SYNTHETIC event oracle.
-        h0,o0,_=self.step(AT,complete=True);s,c=self.state()
+        h0,o0,_=self.step(ZERO,complete=True);s,c=self.state()
         self.assertEqual(o0['RELEASES'],'QUALIFIED_ISOLATED');self.assertEqual(s[3]['metrics']['RELEASES']['delta'],0)
         self.publish();self.x.add_first()
         h1,o1,_=self.step(LATER);s,c=self.state()

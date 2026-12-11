@@ -39,20 +39,24 @@ class Store:
     def head(self):return self.base.head()
 
 def cycle(storage,seed,authority,authority_pin,transport,notice,catalog,at,plans,*,candidate,candidate_pin,boundaries,standing,signatures,workflow,
-          source_configs,providers,release_boundary,bootstraps,enrollments,original_providers=None,oracles=None):
+          source_configs,providers,release_boundary,bootstraps,enrollments,release_transport,original_providers=None,oracles=None):
     from adapters import Adapter
     require(storage.ref=='refs/heads/mc01-isolated' and Path(storage.address).is_absolute() and
             Path(storage.address).is_dir() and not Path(storage.address).is_symlink(),'isolated storage only')
     tip,files=storage.current();require(tip is not None,'missing checkpoint')
     inner,old=read_r(files);core,ext,_,_,_,_=read_i4(inner);archive=deepcopy(old)
     scans={};plans=dict(plans);require('RELEASES' not in plans,'release plan must use custody')
-    for r,(cfg,cp) in source_configs.items():
-        require(r in SOURCES,'source custody scope')
-        try:archive,scans[r]=collect(Adapter(transport,r,LOCATORS[r],max_pages=20),cfg,cp,providers[r],archive,at)
-        except (ValueError,KeyError,TypeError,OSError,TimeoutError):pass
+    # Distinct bounded transport: a RELEASES scan exhausting its request
+    # budget cannot prevent the independent legacy MERGES acquisition.
+    if release_transport is not transport:
+        for r,(cfg,cp) in source_configs.items():
+            try:
+                require(r in SOURCES,'source custody scope')
+                archive,scans[r]=collect(Adapter(release_transport,r,LOCATORS[r],max_pages=20),cfg,cp,providers[r],archive,at)
+            except (ValueError,KeyError,TypeError,OSError,TimeoutError):pass
     if release_boundary is not None:
-        b,bp=release_boundary;checked(b,bp)
         def plan(cstate,doc):
+            b,bp=release_boundary;checked(b,bp)
             require(set(scans)==set(SOURCES),'release scan incomplete')
             archives={}
             for s in b['scopes']:
@@ -60,7 +64,7 @@ def cycle(storage,seed,authority,authority_pin,transport,notice,catalog,at,plans
                 archives[r]=archive_for_projection(archive,scans[r],s,bp,boot,denied,source_configs[r][0]['start'],at,oracle=o,oracle_pin=op)
             wrapped={r:ArchivedProofs(v,archive) for r,v in providers.items()}
             previous={k:ArchivedProofs(v,archive) for k,v in (original_providers or {}).items()}
-            return releases(transport,cstate,ext,b,bp,enrollments,wrapped,bootstraps,archives,at,original_providers=previous)
+            return releases(release_transport,cstate,ext,b,bp,enrollments,wrapped,bootstraps,archives,at,original_providers=previous)
         plans['RELEASES']=plan
     wrapped=Store(storage,tip,old,archive)
     head,outcomes=actual_cycle(wrapped,seed,authority,authority_pin,transport,notice,catalog,at,plans,
