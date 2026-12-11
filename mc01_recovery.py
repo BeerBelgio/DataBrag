@@ -90,7 +90,7 @@ def preserve(old,new):
         if name!='MERGES':require(new['credits'][name]==credits,'unexpected legacy adoption')
 
 
-def overlay_prepared(previous,prepared,plans,at,codec=None):
+def overlay_prepared(previous,prepared,plans,at,codec=None,*,_full_observation_at=None):
     """Overlay authenticated plans on an existing Recovery prepare result.
 
     No writes here. A lane HOLD keeps the prior metric and its archive; the
@@ -106,7 +106,7 @@ def overlay_prepared(previous,prepared,plans,at,codec=None):
         if n not in plans:continue
         try:
             p=plans[n](deepcopy(core),deepcopy(doc)) if callable(plans[n]) else plans[n]
-            require(utc(at)==utc(doc['cutoff']),'candidate observation cutoff')
+            require(utc(at)==utc(doc['cutoff']) or (_full_observation_at==at and utc(at)>utc(doc['cutoff'])), 'candidate observation cutoff')
             require(set(p['coverage'])==SCOPES[n],'coverage scope')
             for (r,kind),cover in p['coverage'].items():
                 require(cover['head']==core['scopes'][r]['commit']['head'],'coverage/legacy anchor mismatch')
@@ -122,6 +122,18 @@ def overlay_prepared(previous,prepared,plans,at,codec=None):
             outcomes[n]='QUALIFIED_ISOLATED'
         except (ValueError, KeyError, TypeError, RecursionError):
             outcomes[n]='HOLD'
+    # Actual full prepare can discard an observation-only clock advance.
+    # Promote the clock only with a changed, independently qualified metric.
+    if newdoc!=doc and utc(at)>utc(doc['cutoff']):
+        require(_full_observation_at==at,'no fresh complete observation')
+        for source in newdoc['sources']:
+            rid=source['source_id'];cells=new['scopes'][rid]
+            require(cells and all(utc(cell['at'])<=utc(at) and cell['head']==cells['commit']['head'] for cell in cells.values()),'mixed source observation')
+            source['cutoff']=at
+            if source['kind']=='commit':source['anchor']=cells['commit']['head']
+        for cells in new['scopes'].values():
+            for cell in cells.values():cell['at']=at
+        newdoc['cutoff']=at
     raw=prepared[SNAPSHOT] if newdoc==doc else c.encode(newdoc)
     new['snapshot']=c.sha(raw)
     require(new['credits']['MERGES']==core['credits']['MERGES'] and newdoc['metrics']['MERGES']==doc['metrics']['MERGES'],'MERGES changed by overlay')
@@ -163,5 +175,15 @@ def prepare_isolated_cycle(storage, seed, authority, authority_pin, transport, n
     from recovery_operational import prepare
     require(standing is not None and set(standing[0]['sources'])=={'1478953693'} and
             set(standing[0]['sources']['1478953693'])=={'merge'},'legacy MERGES-only standing required')
-    return isolated_cycle(storage,lambda legacy:prepare(legacy,seed,authority,authority_pin,transport,notice,catalog,at,
-                            standing=standing,signatures=signatures,workflow=workflow),plans,at)
+    # Only actual successful prepare witnesses full observation, not a notice.
+    require(storage.ref=='refs/heads/mc01-isolated' and Path(storage.address).is_absolute() and
+            Path(storage.address).is_dir() and not Path(storage.address).is_symlink(), 'isolated local storage only')
+    tip,previous=storage.current();require(tip is not None,'missing isolated checkpoint')
+    _,_,legacy,_=read_versioned(previous)
+    prepared=prepare(legacy,seed,authority,authority_pin,transport,notice,catalog,at,
+                     standing=standing,signatures=signatures,workflow=workflow)
+    result,outcomes=overlay_prepared(previous,prepared,plans,at,
+                  _full_observation_at=at if notice is None else None)
+    head=storage.save(tip,result)
+    require(storage.read(head)==result and storage.head()==head,'isolated CAS readback')
+    return head,outcomes
