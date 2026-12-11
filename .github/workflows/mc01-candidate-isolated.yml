@@ -1,0 +1,54 @@
+name: MC01 candidate isolated qualification
+on:
+  push:
+    branches: ['echo/mc01-i-candidate']
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc01-i-candidate' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pinned public fixtures, read-only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          unset GH_TOKEN GITHUB_TOKEN GIT_ASKPASS SSH_ASKPASS || true
+          root="$RUNNER_TEMP/mc01-fixtures"
+          mkdir -p "$root"
+          git init --bare "$root/git"
+          url=https://github.com/BeerBelgio/DataBrag.git
+          fetch() { git -C "$root/git" -c credential.helper= -c http.followRedirects=false fetch --depth=1 --no-tags "$url" "$1"; }
+          seed=9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          fetch "$seed"
+          git -C "$root/git" show "$seed:snapshots/current.json" > "$root/seed.json"
+          printf '%s  %s\n' c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079 "$root/seed.json" | sha256sum -c -
+          extract() {
+            name="$1"; commit="$2"; tree="$3"
+            fetch "$commit"
+            test "$(git -C "$root/git" rev-parse "$commit^{tree}")" = "$tree"
+            mkdir -p "$root/$name/snapshots"
+            for path in checkpoint.json snapshots/current.json; do
+              git -C "$root/git" show "$commit:$path" > "$root/$name/$path"
+            done
+          }
+          extract accepted 75d24d6563b25b55db3a320e163ac32601b125f8 1e091fd8488f71a51c39d5779bf97d94476f996d
+          extract 20 8bd303e47e93f96f9b0ed4dab0becdfe48922345 738ace92f4efb145ca9cf9065246291ed70daf44
+          extract 21 f04e93ae8b26c0bd8d9f01172a78ddb2e188e63b abe4019f023e9f9840263e84b565aefeb1eaa0bd
+          extract 22 8aec4100867c451fb8a577c72cec37183e1638ba 90fab5ac90e68379d77cd89a3c00809b292f775d
+      - name: New isolated candidate tests and existing regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/mc01-fixtures"
+          python3 -B -m unittest -v test_mc01_candidate test_mc01_history test_mc01_stable test_mc01_adapters test_mc01_storage
+          MC01_CHECKPOINTS="$root" python3 -B -m unittest -v test_mc01_actual_storage
+          python3 -B -m unittest -v test_recovery_cycle test_operational_snapshot test_fc08_writer_trial test_private_archive
+          RECOVERY_CHECKPOINT_DIR="$root/accepted" RECOVERY_SEED_FILE="$root/seed.json" python3 -B -m unittest -v test_recovery_operational test_recovery_standing test_recovery_workflow test_recovery_merges_boundary

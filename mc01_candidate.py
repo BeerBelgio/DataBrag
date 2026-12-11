@@ -111,6 +111,15 @@ class Graph:
         require(base == self.start or base in self.first, 'base not on main')
         return self.ancestors(head) - self.ancestors(base)
 
+def origin_digest(kind, original):
+    """Versioned immutable origin. Never hash the advancing coverage graph.
+
+    Original authority and boundary are retained, not rebound to a renewal.
+    An authenticated archive must retain the original envelope and enrollment.
+    """
+    return pin(['mc01-origin/2', kind, original])
+
+
 def qualify_pr(graph, proof, proof_pin, enrollment, enrollment_pin):
     """Use authenticated receipt/manifest and independent per-object metadata.
     This does not execute AG03 or attest the physical executor of a commit.
@@ -134,14 +143,18 @@ def qualify_pr(graph, proof, proof_pin, enrollment, enrollment_pin):
     require((p['role'], tuple(p['executors']), p['collaboration']) in allowed, 'mixed or unknown declaration')
     ids = graph.introduced(p['base'], p['head'], p['merge'])
     require(bool(ids) and set(p['commits']) == ids and p['inventory'] == pin(sorted(ids)), 'incomplete exact inventory')
+    # The current graph pin authenticates observation, not the original PR.
+    # All other fields bind the original accepted integration and its proof.
+    original = {k: v for k, v in p.items() if k != 'graph'}
+    origin = origin_digest('pr', original)
     result = {}
     for sha in sorted(ids):
         c = p['commits'][sha]
         require(c['parents'] == graph.rows[sha] and c['author'] == OWNER and c['committer'] == OWNER and
                 c['bot'] is False and c['mixed'] is False and c['signature'] in ('valid', 'unsigned') and
                 c['disposition'] == 'MANDATE_COVERED' and len(c['parents']) == 1, 'ambiguous branch object')
-        result[sha] = {'repository': r, 'sha': sha, 'role': p['role'], 'proof': pin([proof_pin, sha]), 'kind': 'branch'}
-    result[p['merge']] = {'repository': r, 'sha': p['merge'], 'role': 'OWNER', 'proof': pin([proof_pin, p['merge'], sorted(ids)]), 'kind': 'wrapper'}
+        result[sha] = {'repository': r, 'sha': sha, 'role': p['role'], 'proof': pin([origin, sha]), 'kind': 'branch'}
+    result[p['merge']] = {'repository': r, 'sha': p['merge'], 'role': 'OWNER', 'proof': pin([origin, p['merge'], sorted(ids)]), 'kind': 'wrapper'}
     return result
 
 def qualify_personal(repo, sha, decision, decision_pin, enrollment, enrollment_pin, at):
@@ -151,20 +164,20 @@ def qualify_personal(repo, sha, decision, decision_pin, enrollment, enrollment_p
     require(oid(sha) and d == {'repository': repo, 'sha': sha, 'verdict': 'ELIGIBLE',
             'rule': 'owner-signed-commit', 'proof': d.get('proof'), 'authority': e['authority'],
             'boundary': e['boundary']} and digest(d['proof']), 'personal proof')
-    return {'repository': repo, 'sha': sha, 'role': 'OWNER', 'proof': decision_pin, 'kind': 'personal'}
+    return {'repository': repo, 'sha': sha, 'role': 'OWNER', 'proof': origin_digest('personal', d), 'kind': 'personal'}
 
 def qualify_release(row, original, original_pin, enrollment, enrollment_pin, at):
     p = checked(original, original_pin)
     r = row['repository']
     e = enrolled(enrollment, enrollment_pin, r, 'release', at)
-    require(native_id(row['id']) and isinstance(row['tag'], str) and bool(row['tag']) and
+    require(native_id(row['id']) and isinstance(row['tag'], str) and re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}', row['tag']) and
             oid(row['target']) and row['draft'] is False and row['prerelease'] is False and
             row['reachable'] is True and p['repository'] == r and p['release'] == row['id'] and
             p['tag'] == row['tag'] and p['target'] == row['target'] and p['at'] == row['published_at'] and
             p['actor'] == OWNER and p['attempt'] == 1 and digest(p['receipt']) and
             p['verifier'] == e['verifier'] and p['authority'] == e['authority'] and
             p['boundary'] == e['boundary'] and utc(e['start']) <= utc(p['at']) <= utc(at), 'release publication proof')
-    return {'group': group(r, 'release', row['tag']), 'native': row['id'], 'identity': row['tag'], 'repository': r, 'fingerprint': pin(row), 'proof': original_pin}
+    return {'group': group(r, 'release', row['tag']), 'native': row['id'], 'identity': row['tag'], 'repository': r, 'fingerprint': pin([r, row['id'], row['tag'], row['target'], row['published_at']]), 'proof': origin_digest('release', p)}
 
 def qualify_pages(row, proof, proof_pin, provenance, enrollment, enrollment_pin, at):
     p = checked(proof, proof_pin)
@@ -180,7 +193,68 @@ def qualify_pages(row, proof, proof_pin, provenance, enrollment, enrollment_pin,
     q = provenance.get(row['head'])
     require(q and q['repository'] == r and q['sha'] == row['head'] and q['role'] in ('OWNER', 'OWNER_DELEGATED') and digest(q['proof']) and
             p['provenance'] == q['proof'], 'Pages provenance')
-    return {'group': group(r, 'run', row['head']), 'native': row['run'], 'identity': row['head'], 'repository': r, 'fingerprint': pin(row), 'proof': proof_pin}
+    return {'group': group(r, 'run', row['head']), 'native': row['run'], 'identity': row['head'], 'repository': r, 'fingerprint': pin([r, row['run'], row['head'], row['workflow'], row['attempt']]), 'proof': origin_digest('pages', p)}
+
+
+def replay_origin(kind, archive, archive_pin, current, current_pin, observed_at, *,
+                  observed_proof, observed_pin, accepted, graph=None, row=None, provenance=None):
+    """Revalidate an already accepted original, never grant new historical credit.
+
+    The archive, current enrollment and observed proof pins must come from the
+    independently authenticated adapter. `accepted` is the prior credit map,
+    read from validated storage, not supplied by an observation. Retain the
+    original enrollment at its original decision instant; the successor grant
+    gates the current observation, without rebinding the origin.
+    """
+    a = checked(archive, archive_pin)
+    require(a['kind'] == kind and kind in ('pr', 'personal', 'release', 'pages'), 'origin kind')
+    original, grant, at = a['proof'], a['enrollment'], a['at']
+    r = grant['repository']
+    operation = {'pr':'commit','personal':'commit','release':'release','pages':'run'}[kind]
+    enrolled(current, current_pin, r, operation, observed_at)
+    require(utc(at) <= utc(observed_at), 'origin after observation')
+    observed = checked(observed_proof, observed_pin)
+    if kind == 'pr':
+        require(graph is not None and 'graph' not in original and
+                observed == dict(original, graph=pin(graph.doc)), 'origin or observation drift')
+        require(utc(original['merged_at']) <= utc(at), 'origin before integration')
+        qualified = qualify_pr(graph, observed, observed_pin, grant, pin(grant))
+        records = {group(r, 'commit', sha): commit_record(q, graph) for sha, q in qualified.items()}
+    else:
+        require(observed == original, 'origin drift')
+        if kind == 'personal':
+            require(graph is not None and graph.doc['repository'] == r and
+                    original['sha'] in graph.first and len(graph.rows[original['sha']]) == 1,
+                    'personal observation lineage')
+            q = qualify_personal(r, original['sha'], original, pin(original), grant, pin(grant), at)
+            qualified = q
+            records = {group(r, 'commit', q['sha']): commit_record(q, graph)}
+        else:
+            require(row is not None and row['repository'] == r, 'missing current observation')
+            if kind == 'release':
+                qualified = qualify_release(row, original, pin(original), grant, pin(grant), at)
+            else:
+                qualified = qualify_pages(row, original, pin(original), provenance or {}, grant, pin(grant), at)
+            records = {qualified['group']: credit_record(qualified, r, operation)}
+    require(all(accepted.get(k) == v for k, v in records.items()), 'not an unchanged prior credit')
+    return qualified
+
+
+def credit_record(row, repository, kind):
+    return {'fact': row['fingerprint'], 'decision': row['proof'],
+            'native': group(repository, kind, row['native'])}
+
+
+def commit_row(qualified, graph):
+    r, sha = qualified['repository'], qualified['sha']
+    require(r == graph.doc['repository'] and sha in graph.rows, 'commit observation missing')
+    return dict(group=group(r, 'commit', sha), identity=sha, native=sha,
+                fingerprint=pin([sha, graph.rows[sha]]), proof=qualified['proof'], verdict='ELIGIBLE')
+
+
+def commit_record(qualified, graph):
+    return credit_record(commit_row(qualified, graph), qualified['repository'], 'commit')
+
 
 def project(metric, boundary, boundary_pin, coverage, coverage_pins, previous, prior_metric, at):
     """All-or-hold isolated projection. Coverage pins are external trust inputs.
