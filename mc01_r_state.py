@@ -41,6 +41,7 @@ class Store:
 def cycle(storage,seed,authority,authority_pin,transport,notice,catalog,at,plans,*,candidate,candidate_pin,boundaries,standing,signatures,workflow,
           source_configs,providers,release_boundary,bootstraps,enrollments,release_transport,original_providers=None,oracles=None):
     from adapters import Adapter
+    from mc01_release_transport import ReleaseRest
     require(storage.ref=='refs/heads/mc01-isolated' and Path(storage.address).is_absolute() and
             Path(storage.address).is_dir() and not Path(storage.address).is_symlink(),'isolated storage only')
     tip,files=storage.current();require(tip is not None,'missing checkpoint')
@@ -48,7 +49,7 @@ def cycle(storage,seed,authority,authority_pin,transport,notice,catalog,at,plans
     scans={};plans=dict(plans);require('RELEASES' not in plans,'release plan must use custody')
     # Distinct bounded transport: a RELEASES scan exhausting its request
     # budget cannot prevent the independent legacy MERGES acquisition.
-    if release_transport is not transport:
+    if isinstance(release_transport,ReleaseRest) and release_transport is not transport:
         for r,(cfg,cp) in source_configs.items():
             try:
                 require(r in SOURCES,'source custody scope')

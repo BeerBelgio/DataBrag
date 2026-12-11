@@ -16,6 +16,7 @@ from test_mc01_i3_prepare import AFTER,RECON
 from test_recovery_operational import AT,LATER
 from fixture import A,B,release
 from adapters import Response
+from mc01_release_transport import ReleaseRest
 
 R='1383674086'; CENTRAL='e'*40; RAW=b'trusted synthetic reusable bytes'; HASH=hashlib.sha256(RAW).hexdigest()
 ZERO='2026-12-10T00:05:00Z'; PUBLISHED='2026-12-10T00:10:00Z'; CREATED='2026-12-10T00:11:00Z'; FINISH='2026-12-10T00:12:00Z'
@@ -133,6 +134,13 @@ class Custody(unittest.TestCase):
             return old(path,**kw)
         self.a.get=get
         c,s=self.scan();self.assertEqual(c['records'][R+'/77']['source']['github']['attempt'],1)
+    def test_narrow_transport_interval(self):
+        r=ReleaseRest([LOCATORS[R]],budget=3,api_version='2022-11-28',exchange=lambda *_:None)
+        path='/repos/'+LOCATORS[R]+'/actions/workflows/42/runs'
+        q=dict(event='release',created=AT+'..'+LATER,page=1,per_page=100)
+        r._allowed(path,q)
+        for p,v in [(path.replace('/workflows/42',''),q),(path,dict(q,event='push')),(path,dict(q,created=LATER+'..'+AT)),(path,dict(q,created='garbage'))]:
+            with self.assertRaises(ValueError):r._allowed(p,v)
     def test_archive_loss_rejected(self):
         self.add();c,_=self.scan()
         with self.assertRaises(Blocked):preserve(c,empty())
@@ -169,7 +177,7 @@ class Integration(unittest.TestCase):
                 oracle_inputs[r]=oracle(r,self.boundary[1],head,at,(events or {}).get(r,[]))
         return cycle(x.store,x.f.seed,x.f.a,x.f.pin,x.f.peer.rest(),None,x.f.catalog,at,{},
             candidate=self.grant,candidate_pin=pin(self.grant),boundaries=initial,standing=x.f.rules,signatures=lambda *_:None,workflow=x.f.workflow,
-            source_configs=self.configs,providers=self.providers,release_boundary=self.boundary,bootstraps=self.boots,enrollments=self.en,release_transport=x.f.peer.rest(),
+            source_configs=self.configs,providers=self.providers,release_boundary=self.boundary,bootstraps=self.boots,enrollments=self.en,release_transport=ReleaseRest(list(x.f.peer.items),budget=240,api_version='2022-11-28',exchange=x.f.peer.exchange),
             original_providers={pin(e):self.providers[r] for r,(e,_) in self.en.items()},oracles=oracle_inputs)
     def publish(self):
         self.runrows[R]=[native_run(R)];self.providers[R].logs[177]=receipt(R)
