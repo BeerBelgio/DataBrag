@@ -1,0 +1,33 @@
+# CANDIDATE TEMPLATE ONLY. Version and pin the trusted producer before enrollment.
+name: MC01 shared attribution probe
+on:
+  workflow_call:
+    inputs:
+      trusted_ref:
+        type: string
+        required: true
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  probe:
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && github.run_attempt == 1 && github.actor_id == '310602177' && (github.repository_id == '1383674086' || github.repository_id == '1366402920' || github.repository_id == '1427040556')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BeerBelgio/Digital-EcoSystem
+          ref: ${{ inputs.trusted_ref }}
+          path: .mc01-trusted
+          persist-credentials: false
+      - name: Probe exact inventory using trusted code only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TRUSTED_REF: ${{ inputs.trusted_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_TRUSTED_REF" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git -C .mc01-trusted rev-parse HEAD)" = "$EXPECTED_TRUSTED_REF"
+          python3 -B .mc01-trusted/SYSTEM/ATTRIBUTION/MC01/v1/mc01_probe.py
