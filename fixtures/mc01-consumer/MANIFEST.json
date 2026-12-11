@@ -1,0 +1,62 @@
+{
+  "schema": "mc01-consumer-fixture-plan/1",
+  "synthetic": true,
+  "publication_authorized": false,
+  "source_checkpoint": "b2fdc7add95b90109bfd9cad81454907b349082a",
+  "scope": "renderer-only hypothetical evidence; no metric authority",
+  "cases": {
+    "MC-C01": {
+      "inputs": [
+        "MC-C00-frozen.json",
+        "MC-C01-zero-all.json"
+      ],
+      "oracle": "F removed for all five; values unchanged"
+    },
+    "MC-C02": {
+      "inputs": [
+        "MC-C00-frozen.json",
+        "MC-C02-partial.json"
+      ],
+      "oracle": "F removed only for RELEASES and COMMITS; BUILDS remains FROZEN"
+    },
+    "MC-C03": {
+      "inputs": [
+        "MC-C01-zero-all.json",
+        "MC-C03-increments.json"
+      ],
+      "oracle": "20,1373,203,28,34; one render; MERGES 127 preserved"
+    },
+    "MC-C04": {
+      "inputs": [
+        "MC-C00-frozen.json",
+        "MC-C03-increments.json"
+      ],
+      "oracle": "Compare exact project geometry/subtrees and nuclei; only metric representation changes"
+    },
+    "MC-C05": {
+      "inputs": [
+        "MC-C03-increments.json",
+        "MC-C03-increments.json"
+      ],
+      "oracle": "Independent renders byte identical"
+    },
+    "MC-C06": {
+      "inputs": [
+        "MC-C03-increments.json",
+        "MC-C03-increments.json",
+        "MC-C06-nonartistic.json"
+      ],
+      "oracle": "REPLAY then ARTISTIC_NOOP"
+    },
+    "MC-C07": {
+      "inputs": [
+        "MC-C03-increments.json",
+        "MC-C07-high.json",
+        "MC-C07-invalid.json",
+        "MC-C01-zero-all.json"
+      ],
+      "oracle": "10000 typography; invalid rejection; stale rejection against C03 last-good"
+    }
+  },
+  "status": "PREPARED_NOT_RUN"
+}
