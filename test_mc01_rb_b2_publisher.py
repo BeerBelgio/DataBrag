@@ -8,7 +8,7 @@ from unittest.mock import patch
 from mc01_candidate import OWNER,pin,Blocked
 from mc01_rb_intents import dispatch,draft_checked,request_key
 from mc01_rb_state import authorize,read_rb
-from mc01_rb_publisher import Api,Source,owner_receipt,release_receipt
+from mc01_rb_publisher import Api,Source,owner_receipt,release_receipt,classify_release_event
 from mc01_rb_pilot_storage import PilotStorage,REF,URL
 from mc01_rb_pilot import emit
 from mc01_recovery import STATE,SNAPSHOT
@@ -101,6 +101,16 @@ class Publisher(unittest.TestCase):
             self.assertEqual(receipt['intent'],j['intents'][k]['origin_pin']);self.assertEqual(receipt['draft_digest'],a['draft_digest'])
             event['release']['body']='changed after authorization'
             with self.assertRaises(ValueError):release_receipt(event,j,'77',B,EXEC,LATER)
+    def test_alternative_native_event_and_unreserved_publisher(self):
+        from mc01_rb_intents import empty
+        row=release(3,published_at=PUBLISHED)
+        e=dict(action='published',sender={'id':OWNER},repository={'id':int(R),'full_name':LOCATORS[R]},release=row)
+        label,v=classify_release_event(e,empty(),'77',B,OWNER,LATER,EXEC)
+        self.assertEqual(label,'MC01_RB_ALTERNATIVE_OBSERVED');self.assertEqual(v['id'],'3')
+        e['sender']['id']=EXEC
+        with self.assertRaises(ValueError):classify_release_event(e,empty(),'77',B,EXEC,LATER,EXEC)
+        e['sender']['id']=OWNER;e['release']['prerelease']=True
+        self.assertEqual(classify_release_event(e,empty(),'77',B,OWNER,LATER,EXEC)[0],'MC01_RB_OUTSIDE_STABLE_DOMAIN')
     def test_no_patch_without_pilot_storage(self):
         with self.assertRaises(ValueError):self.source.publish(None,R,'2','v2',B,'1'*64)
         self.assertFalse(self.w.writes())

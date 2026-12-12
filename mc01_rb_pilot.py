@@ -13,7 +13,7 @@ from mc01_rb_authorization import acquire as acquire_owner, LABEL as OWNER_LABEL
 from mc01_rb_native import acquire as acquire_native, LABEL as RELEASE_LABEL
 from mc01_rb_intents import dispatch,request_key
 from mc01_rb_state import authorize,read_rb,reconcile
-from mc01_rb_publisher import Api,Source,owner_receipt,release_receipt
+from mc01_rb_publisher import Api,Source,owner_receipt,classify_release_event
 from mc01_rb_pilot_storage import PilotStorage,REF
 from mc01_release_transport import ReleaseRest
 from mc01_recovery import STATE,SNAPSHOT
@@ -140,8 +140,8 @@ def run_receipt():
     h=tip();files={p:blob(api,CENTRAL,h,p) for p in (STATE,SNAPSHOT)};_,_,j=read_rb(files)
     require(tip()==h,'pilot journal drift')
     event=ev();require(str(event['repository']['id'])==os.environ['GITHUB_REPOSITORY_ID'],'source event ID')
-    obj=release_receipt(event,j,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_SHA'],int(os.environ['GITHUB_ACTOR_ID']),now())
-    emit(RELEASE_LABEL,obj)
+    label,obj=classify_release_event(event,j,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_SHA'],int(os.environ['GITHUB_ACTOR_ID']),now(),int(os.environ['RB_EXPECTED_EXECUTOR_ID']))
+    emit(label,obj)
 if __name__=='__main__':
     require(len(sys.argv)==2 and sys.argv[1] in ('authorize','publish','reconcile','receipt'),'explicit pilot command')
     {'authorize':run_authorize,'publish':run_publish,'reconcile':run_reconcile,'receipt':run_receipt}[sys.argv[1]]()

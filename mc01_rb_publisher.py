@@ -140,3 +140,22 @@ def release_receipt(event,j,run,sha,actor,at):
         require(release_content_digest(row,row['assets'],a)==a['draft_digest'],'original published content drift')
         out['draft_digest']=a['draft_digest']
     return out
+
+def classify_release_event(event,j,run,sha,actor,at,expected_executor):
+    """Alternative publication is not an error merely because it exists.
+    Source log is an observation, not a coverage proof or an eligible receipt.
+    The configured dedicated publisher may never publish without an intent.
+    """
+    from mc01_rb_b2 import reserved,observation
+    require(type(expected_executor) is int and expected_executor>0 and expected_executor!=OWNER and
+            event['action']=='published' and event['sender']['id']==actor and native_id(run) and oid(sha),'native event context')
+    r=str(event['repository']['id']);row=event['release'];d=str(row['id'])
+    require(r in LOCATORS and event['repository']['full_name']==LOCATORS[r] and native_id(d),'native source')
+    k=request_key(r,d)
+    if k in j['intents']:
+        require(j['intents'][k]['origin']['config']['executor']==expected_executor,'executor configuration drift')
+        return 'DES_RECOVERY_RELEASE_CONTROLLED_V1',release_receipt(event,j,run,sha,actor,at)
+    require(actor!=expected_executor and all(a['tag']!=row['tag_name'] for a in reserved(j,r)),'unreserved publisher or reserved tag interference')
+    if row['prerelease'] is True:
+        return 'MC01_RB_OUTSIDE_STABLE_DOMAIN',dict(repository=r,id=d,run=run)
+    return 'MC01_RB_ALTERNATIVE_OBSERVED',dict(observation(r,row),run=run,sender=actor,observed_head=sha)
