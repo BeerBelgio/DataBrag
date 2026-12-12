@@ -1,0 +1,24 @@
+name: MC01 X1 authentic isolated qualification
+on:
+  push:
+    branches: ['echo/mc01-x1-qualification']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualification:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc01-x1-qualification' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Native read-only X1 consumer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B mc01_x1_qualification.py
