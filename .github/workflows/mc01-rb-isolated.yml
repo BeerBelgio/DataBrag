@@ -1,0 +1,32 @@
+name: MC01 RB isolated controlled publication qualification
+on:
+  push:
+    branches: ['echo/mc01-rb-candidate']
+permissions:
+  contents: read
+jobs:
+  qualification:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc01-rb-candidate' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pinned seed and new controlled publication regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          unset GH_TOKEN GITHUB_TOKEN GIT_ASKPASS SSH_ASKPASS || true
+          root="$RUNNER_TEMP/mc01-rb"
+          mkdir -p "$root"
+          git init --bare "$root/git"
+          git -C "$root/git" -c credential.helper= -c http.followRedirects=false fetch --depth=1 --no-tags https://github.com/BeerBelgio/DataBrag.git 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          git -C "$root/git" show FETCH_HEAD:snapshots/current.json > "$root/seed.json"
+          printf '%s  %s\n' c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079 "$root/seed.json" | sha256sum -c -
+          export PYTHONPATH="$PWD:$PWD/mc01-i4-kit/tests"
+          export RECOVERY_SEED_FILE="$root/seed.json"
+          python3 -B -m unittest -v test_mc01_rb.RB

@@ -1,0 +1,144 @@
+"""MC01-RB journal and isolated one-shot publisher. No remote mutation code.
+The publisher port is an injected test implementation; native production
+authorization/credentials and administrative admission are NOT configured.
+"""
+from copy import deepcopy
+from pathlib import Path
+from mc01_candidate import OWNER,SOURCES,checked,digest,native_id,oid,pin,require,utc,group
+from mc01_release_custody import TAG
+
+SCHEMA='mc01-controlled-publication/1'
+AUTH='mc01-rb-owner-dispatch/1'
+
+def empty():return dict(schema=SCHEMA,intents={},conflicts={})
+
+def request_key(r,draft):return group(r,'release-intent',draft)
+
+def auth_checked(a,ap,config,cp,at):
+    checked(config,cp);checked(a,ap)
+    require(config['schema']=='mc01-rb-isolated-config/1' and config['scope']=='ISOLATED_ONLY' and
+            config['repository'] in SOURCES and digest(config['boundary']) and digest(config['authority']) and
+            digest(config['verifier']) and digest(config['scope_pin']) and digest(config['bootstrap_pin']) and digest(config['denied_pin']) and oid(config['workflow_sha']) and native_id(config['workflow_id']) and oid(config['receipt_ref']) and digest(config['receipt_verifier']) and native_id(config['receipt_workflow']) and config['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml' and config['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml' and config['receipt_job']=='receipt / receipt' and
+            type(config['executor']) is int and config['executor']>0 and config['executor']!=OWNER and
+            utc(config['start'])<=utc(at)<utc(config['expires']),'isolated config')
+    require(set(a)=={'schema','repository','draft','tag','target','actor','triggering_actor','event','attempt','run','workflow_id','workflow_sha','at','operation'} and
+            a['schema']==AUTH and a['operation'] in ('PUBLISH','CANCEL') and a['repository']==config['repository'] and native_id(a['draft']) and
+            isinstance(a['tag'],str) and TAG.fullmatch(a['tag']) and oid(a['target']) and
+            a['actor']==a['triggering_actor']==OWNER and a['event']=='workflow_dispatch' and a['attempt']==1 and
+            native_id(a['run']) and a['workflow_id']==config['workflow_id'] and a['workflow_sha']==config['workflow_sha'] and
+            utc(config['start'])<=utc(a['at'])<=utc(at),'owner dispatch binding')
+    return a
+
+def draft_checked(d,a):
+    require(str(d['id'])==a['draft'] and d['tag_name']==a['tag'] and d['draft'] is True and d['prerelease'] is False and
+            d['target_commitish']==a['target'] and d['published_at'] is None,'draft binding')
+    # Bind title, notes and assets without storing their contents.
+    assets=d.get('assets',[]);require(type(assets) is list,'assets')
+    require(all(x.get('state')=='uploaded' for x in assets),'draft asset incomplete')
+    return pin([d.get('name'),d.get('body'),sorted((str(x['id']),x['name'],x['size'],x.get('digest')) for x in assets)])
+
+def validate(j):
+    require(set(j)=={'schema','intents','conflicts'} and j['schema']==SCHEMA and set(j['conflicts'])<=set(j['intents']) and all(v=='NATIVE_ORIGIN_CONFLICT' for v in j['conflicts'].values()),'intent journal')
+    seen=set()
+    for k,i in j['intents'].items():
+        require(set(i)=={'origin','origin_pin','attempt','resolution'} and checked(i['origin'],i['origin_pin'])==i['origin'],'intent shape')
+        o=i['origin'];a=o['authorization'];c=o['config']
+        auth_checked(a,o['authorization_pin'],c,o['config_pin'],o['recorded_at'])
+        require(a['operation']=='PUBLISH','origin operation')
+        require(k==request_key(a['repository'],a['draft']) and digest(o['draft_digest']),'intent identity')
+        t=(a['repository'],a['tag']);require(t not in seen,'intent tag reuse');seen.add(t)
+        attempt=i['attempt'];resolution=i['resolution']
+        if attempt is not None:
+            require(set(attempt)=={'at','readback_head'} and oid(attempt['readback_head']) and
+                    utc(o['recorded_at'])<=utc(attempt['at'])<utc(c['expires']),'attempt binding')
+        if resolution is not None:
+            require(resolution['status'] in ('CANCELLED','PUBLISHED') and utc(o['recorded_at'])<=utc(resolution['at']),'resolution')
+            if resolution['status']=='CANCELLED':
+                require(attempt is None and set(resolution)=={'status','at','authorization','authorization_pin'},'cancel binding')
+                ca=auth_checked(resolution['authorization'],resolution['authorization_pin'],c,o['config_pin'],resolution['at'])
+                require(ca['operation']=='CANCEL' and ca['run']!=a['run'] and all(ca[f]==a[f] for f in ('repository','draft','tag','target')),'cancel origin')
+            else:
+                require(attempt is not None and set(resolution)=={'status','at','native','native_pin'} and
+                        utc(attempt['at'])<=utc(resolution['at']),'publication resolution')
+                native_checked(i,resolution['native'],resolution['native_pin'],resolution['at'])
+    return j
+
+def preserve(old,new):
+    validate(old);validate(new)
+    require(all(new['conflicts'].get(k)==v for k,v in old['conflicts'].items()),'conflict archive drift')
+    for k,i in old['intents'].items():
+        n=new['intents'].get(k)
+        require(n is not None and n['origin']==i['origin'] and n['origin_pin']==i['origin_pin'] and
+                (i['attempt'] is None or n['attempt']==i['attempt']) and
+                (i['resolution'] is None or n['resolution']==i['resolution']),'intent archive drift')
+    return new
+
+def add(j,a,ap,c,cp,d,at,scope,bootstrap,denied):
+    auth_checked(a,ap,c,cp,at)
+    require(a['operation']=='PUBLISH' and checked(scope,c['scope_pin'])==scope and checked(bootstrap,c['bootstrap_pin'])==bootstrap and pin(sorted(denied))==c['denied_pin'],'authorization boundary binding')
+    k=request_key(a['repository'],a['draft']);out=deepcopy(validate(j));old=out['intents'].get(k)
+    if old:
+        require(old['origin']['authorization']==a and old['origin']['authorization_pin']==ap and old['origin']['config_pin']==cp,'request conflict')
+        return out,k
+    require(scope['repository']==a['repository'] and bootstrap['repository']==a['repository'] and
+            a['draft'] not in set(denied)|{x['id'] for x in bootstrap['releases']} and
+            a['tag'] not in bootstrap['tags'] and group(a['repository'],'release',a['tag']) not in set(scope['represented'])|set(scope['review'])|set(scope['transition']),'historical draft/tag')
+    o=dict(authorization=deepcopy(a),authorization_pin=ap,config=deepcopy(c),config_pin=cp,recorded_at=at,draft_digest=draft_checked(d,a))
+    out['intents'][k]=dict(origin=o,origin_pin=pin(o),attempt=None,resolution=None)
+    return preserve(j,out),k
+
+def native_checked(i,n,np,at):
+    checked(n,np);o=i['origin'];a=o['authorization'];c=o['config'];t=i['attempt']
+    require(t is not None and set(n)=={'schema','intent','repository','release','tag','target','published_at','executor','actor','triggering_actor','run','job','workflow_sha','attempt','event','started_at','completed_at','receipt'} and
+            n['schema']=='DES_RECOVERY_RELEASE_CONTROLLED_V1' and n['intent']==i['origin_pin'] and
+            n['repository']==a['repository'] and n['release']==a['draft'] and n['tag']==a['tag'] and n['target']==a['target'] and
+            n['executor']==n['actor']==n['triggering_actor']==c['executor'] and n['workflow_sha']==c['receipt_ref'] and
+            n['attempt']==1 and n['event']=='release' and native_id(n['run']) and native_id(n['job']) and
+            utc(t['at'])<=utc(n['published_at'])<=utc(n['started_at'])<=utc(n['completed_at'])<=utc(at) and
+            isinstance(n['receipt'],str) and 0<len(n['receipt'])<=4096,'controlled native receipt binding')
+    import json
+    from mc01_probe import parse
+    expected={k:n[k] for k in ('schema','intent','repository','release','tag','target','published_at','executor','run','attempt')}
+    require(parse(n['receipt'])==expected,'controlled original receipt bytes')
+    return n
+
+def resolve(j,k,n,np,at):
+    out=deepcopy(validate(j));i=out['intents'][k]
+    native_checked(i,n,np,at)
+    if i['resolution'] is not None:
+        require(i['resolution']['status']=='PUBLISHED' and i['resolution']['native']==n and i['resolution']['native_pin']==np,'native resolution drift')
+        return out
+    i['resolution']=dict(status='PUBLISHED',at=at,native=deepcopy(n),native_pin=np)
+    return preserve(j,out)
+
+def cancel(j,k,a,ap,c,cp,at):
+    out=deepcopy(validate(j));i=out['intents'][k]
+    auth_checked(a,ap,c,cp,at)
+    require(a['operation']=='CANCEL' and i['attempt'] is None and i['resolution'] is None and i['origin']['config_pin']==cp and
+            all(a[f]==i['origin']['authorization'][f] for f in ('repository','draft','tag','target')) and
+            a['run']!=i['origin']['authorization']['run'],'cancel requires fresh owner authorization before attempt')
+    i['resolution']=dict(status='CANCELLED',at=at,authorization=deepcopy(a),authorization_pin=ap)
+    return preserve(j,out)
+
+def local(storage):
+    require(storage.ref=='refs/heads/mc01-isolated' and Path(storage.address).is_absolute() and
+            Path(storage.address).is_dir() and not Path(storage.address).is_symlink(),'isolated local storage only')
+
+def dispatch(storage,k,port,at):
+    """Persist a one-shot attempt before invoking the isolated publisher.
+    Crash after attempt CAS, even before call, is ambiguous and never retried.
+    port is a deliberately injected test-only endpoint, no real GitHub writer.
+    """
+    from mc01_rb_state import read_rb,save_journal
+    local(storage);tip,files=storage.current();_,_,j=read_rb(files);i=j['intents'][k]
+    if i['attempt'] is not None or i['resolution'] is not None or k in j['conflicts']:return 'RECONCILE_ONLY'
+    o=i['origin'];a=o['authorization'];c=o['config']
+    auth_checked(a,o['authorization_pin'],c,o['config_pin'],at)
+    require(port.scope=='ISOLATED_ONLY' and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'draft changed before publish')
+    n=deepcopy(j);n['intents'][k]['attempt']=dict(at=at,readback_head=tip)
+    head=save_journal(storage,tip,files,n)
+    require(storage.head()==head and read_rb(storage.read(head))[2]==n,'attempt readback')
+    # No automatic retry on exception or uncertain response. Durable attempt
+    # remains and reconciliation must use native release/receipt evidence.
+    port.publish(a['repository'],a['draft'],a['tag'],a['target'],i['origin_pin'])
+    return 'ATTEMPTED'
