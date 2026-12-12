@@ -1,6 +1,6 @@
 """RB outer reader and isolated Recovery transaction. R and I4 are unchanged.
 No oracle supplies event inventories: events come from persisted intents and
-native resolutions. Closure is conditional on the isolated exclusive gate.
+native resolutions. Closure is conditional on the controlled B2 gate.
 No authentic administrative closure issuer or production writer exists here.
 """
 from copy import deepcopy
@@ -111,7 +111,7 @@ def controlled_plan(transport,core,ext,j,boundary,bp,enrollments,bootstraps,conf
                 cfg['scope']=='ISOLATED_ONLY' and utc(cfg['start'])<=utc(at)<utc(cfg['expires']),'controlled lane enrollment')
         # B2: authenticate the controlled journal/publisher path, not
         # universal exclusivity of GitHub release operations.
-        require(port.exclusive(r,cp),'controlled domain not established')
+        require(port.control_ready(r,cp),'controlled domain not established')
         a=Adapter(transport,r,LOCATORS[r],max_pages=20);g=acquire_graph(a,s['start'],expected_tip=core['scopes'][r]['commit']['head'])
         boot,bootpin,denied=bootstraps[r];checked(boot,bootpin)
         require(cfg['scope_pin']==pin(s) and cfg['bootstrap_pin']==bootpin and cfg['denied_pin']==pin(sorted(denied)),'current controlled boundary binding')

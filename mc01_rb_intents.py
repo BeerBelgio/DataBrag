@@ -154,6 +154,6 @@ def dispatch(storage,k,port,at):
     require(storage.head()==head and read_rb(storage.read(head))[2]==n,'attempt readback')
     # No automatic retry on exception or uncertain response. Durable attempt
     # remains and reconciliation must use native release/receipt evidence.
-    require(port.exclusive(a['repository'],o['config_pin']) and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'control or draft changed after attempt')
+    require(port.control_ready(a['repository'],o['config_pin']) and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'control or draft changed after attempt')
     port.publish(a['repository'],a['draft'],a['tag'],a['target'],i['origin_pin'])
     return 'ATTEMPTED'
