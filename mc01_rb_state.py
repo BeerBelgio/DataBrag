@@ -51,15 +51,20 @@ def save_journal(storage,tip,files,j):
     raw=pack(inner,r,j);head=storage.save(tip,raw)
     require(storage.head()==head and storage.read(head)==raw,'journal CAS exact readback');return head
 
+def require_sealed(inner,c):
+    lane=read_i4(inner)[4]['lanes']['RELEASES']
+    require(lane['sealed'] is not None and lane['sealed']['boundary']==c['boundary'],'controlled boundary not sealed')
+
 def authorize(storage,a,ap,c,cp,port,at,scope,bootstrap,denied):
-    local(storage);tip,files=storage.current();_,_,j=read_rb(files)
-    require(port.scope=='ISOLATED_ONLY' and port.authorization(a['run'])==a,'independent owner dispatch unavailable')
+    local(storage);tip,files=storage.current();inner,_,j=read_rb(files)
+    require_sealed(inner,c)
+    require(port.scope=='ISOLATED_ONLY' and port.exclusive(a['repository'],cp) and port.authorization(a['run'],c,cp,at)==a,'independent owner dispatch/control unavailable')
     new,k=add(j,a,ap,c,cp,port.draft(a['repository'],a['draft']),at,scope,bootstrap,denied)
     return save_journal(storage,tip,files,new),k
 
 def cancel_authorized(storage,k,a,ap,c,cp,port,at):
     local(storage);tip,files=storage.current();_,_,j=read_rb(files)
-    require(port.scope=='ISOLATED_ONLY' and port.authorization(a['run'])==a,'independent cancel authorization unavailable')
+    require(port.scope=='ISOLATED_ONLY' and port.authorization(a['run'],c,cp,at)==a,'independent cancel authorization unavailable')
     return save_journal(storage,tip,files,cancel(j,k,a,ap,c,cp,at))
 
 def reconcile(storage,k,port,at):

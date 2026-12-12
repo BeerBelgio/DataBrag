@@ -18,7 +18,7 @@ def auth_checked(a,ap,config,cp,at):
     checked(config,cp);checked(a,ap)
     require(config['schema']=='mc01-rb-isolated-config/1' and config['scope']=='ISOLATED_ONLY' and
             config['repository'] in SOURCES and digest(config['boundary']) and digest(config['authority']) and
-            digest(config['verifier']) and digest(config['scope_pin']) and digest(config['bootstrap_pin']) and digest(config['denied_pin']) and oid(config['workflow_sha']) and native_id(config['workflow_id']) and oid(config['receipt_ref']) and digest(config['receipt_verifier']) and native_id(config['receipt_workflow']) and config['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml' and config['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml' and config['receipt_job']=='receipt / receipt' and
+            digest(config['verifier']) and digest(config['scope_pin']) and digest(config['bootstrap_pin']) and digest(config['denied_pin']) and oid(config['workflow_sha']) and native_id(config['workflow_id']) and digest(config['dispatch_workflow_sha256']) and config['dispatch_branch']=='main' and oid(config['receipt_ref']) and digest(config['receipt_verifier']) and native_id(config['receipt_workflow']) and config['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml' and config['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml' and config['receipt_job']=='receipt / receipt' and
             type(config['executor']) is int and config['executor']>0 and config['executor']!=OWNER and
             utc(config['start'])<=utc(at)<utc(config['expires']),'isolated config')
     require(set(a)=={'schema','repository','draft','tag','target','actor','triggering_actor','event','attempt','run','workflow_id','workflow_sha','at','operation'} and
@@ -129,16 +129,18 @@ def dispatch(storage,k,port,at):
     Crash after attempt CAS, even before call, is ambiguous and never retried.
     port is a deliberately injected test-only endpoint, no real GitHub writer.
     """
-    from mc01_rb_state import read_rb,save_journal
-    local(storage);tip,files=storage.current();_,_,j=read_rb(files);i=j['intents'][k]
+    from mc01_rb_state import read_rb,save_journal,require_sealed
+    local(storage);tip,files=storage.current();inner,_,j=read_rb(files);i=j['intents'][k]
     if i['attempt'] is not None or i['resolution'] is not None or k in j['conflicts']:return 'RECONCILE_ONLY'
     o=i['origin'];a=o['authorization'];c=o['config']
     auth_checked(a,o['authorization_pin'],c,o['config_pin'],at)
-    require(port.scope=='ISOLATED_ONLY' and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'draft changed before publish')
+    require_sealed(inner,c)
+    require(port.scope=='ISOLATED_ONLY' and port.exclusive(a['repository'],o['config_pin']) and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'draft changed before publish')
     n=deepcopy(j);n['intents'][k]['attempt']=dict(at=at,readback_head=tip)
     head=save_journal(storage,tip,files,n)
     require(storage.head()==head and read_rb(storage.read(head))[2]==n,'attempt readback')
     # No automatic retry on exception or uncertain response. Durable attempt
     # remains and reconciliation must use native release/receipt evidence.
+    require(port.exclusive(a['repository'],o['config_pin']) and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'control or draft changed after attempt')
     port.publish(a['repository'],a['draft'],a['tag'],a['target'],i['origin_pin'])
     return 'ATTEMPTED'

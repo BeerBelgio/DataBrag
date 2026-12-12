@@ -14,6 +14,7 @@ from mc01_release_transport import ReleaseRest
 from mc01_rb_intents import AUTH,dispatch,request_key
 from mc01_rb_state import read_rb,authorize,cancel_authorized,cycle,save_journal
 from mc01_rb_native import acquire,LABEL
+from mc01_rb_authorization import acquire as acquire_owner, LABEL as OWNER_LABEL, PATH as OWNER_PATH
 from mc01_i4_state import read_i4
 from mc01_i4_integration import commits
 from mc01_recovery import STATE,SNAPSHOT
@@ -29,10 +30,24 @@ class Port:
         self.t=test;self.auth={};self.calls=0;self.mode='normal';self.enabled=True;self.logs={};self.runrows={r:[] for r in SOURCES};self.jobs={}
     def exclusive(self,r,cp):return self.enabled and cp==self.t.configs[r][1]
     def peer(self,r):return self.t.x.f.peer.items[LOCATORS[r]]
-    def authorization(self,run):return self.auth.get(run)
+    def authorization(self,run,c,cp,at):
+        outer=self
+        class Central:
+            def get(self,path,q):
+                base='/repos/BeerBelgio/DataBrag'
+                if path==base:return Response(200,dict(id=1471968926,full_name='BeerBelgio/DataBrag',private=False,archived=False,default_branch='main'))
+                if path.endswith('/attempts/1/jobs'):
+                    row=dict(id=int(run)+1000,run_id=int(run),name='authorize',head_sha=REF,conclusion='success',started_at=AUTH_AT,completed_at=AUTH_AT)
+                    return Response(200,dict(total_count=1,jobs=[row]))
+                return Response(200,dict(id=int(run),workflow_id=42,path=OWNER_PATH,event='workflow_dispatch',run_attempt=1,status='in_progress',
+                    repository={'id':1471968926},head_repository={'id':1471968926},head_sha=REF,head_branch='main',
+                    actor={'id':OWNER},triggering_actor={'id':OWNER},run_started_at=AUTH_AT))
+        return acquire_owner(Adapter(Central(),'1471968926','BeerBelgio/DataBrag'),run,c,cp,self,at)
     def draft(self,r,d):return deepcopy(next(x for x in self.peer(r).releases if str(x['id'])==d))
     def read_blob(self,ref,path):return RAW
-    def read_receipt(self,a,j,label):return self.logs.get(j)
+    def read_receipt(self,a,j,label):
+        if label==OWNER_LABEL:return json.dumps(self.auth[str(j-1000)]) if str(j-1000) in self.auth else None
+        return self.logs.get(j)
     def original(self,i,at):
         r=i['origin']['authorization']['repository'];a=Adapter(self.t.rest(),r,LOCATORS[r],max_pages=20)
         return acquire(a,i,self,at)
@@ -63,7 +78,7 @@ class RB(unittest.TestCase):
             b,bp,denied=self.boots[r]
             c=dict(schema='mc01-rb-isolated-config/1',scope='ISOLATED_ONLY',repository=r,boundary=self.boundary[1],authority=e['authority'],
                    verifier=e['verifier'],scope_pin=pin(self.scopes[r]),bootstrap_pin=bp,denied_pin=pin(sorted(denied)),
-                   workflow_sha=REF,workflow_id='42',receipt_ref=REF,receipt_verifier=hashlib.sha256(RAW).hexdigest(),
+                   workflow_sha=REF,workflow_id='42',dispatch_workflow_sha256=hashlib.sha256(RAW).hexdigest(),dispatch_branch='main',receipt_ref=REF,receipt_verifier=hashlib.sha256(RAW).hexdigest(),
                    receipt_workflow='43',receipt_caller='.github/workflows/mc01-controlled-receipt.yml',
                    receipt_reusable='.github/workflows/mc01-controlled-receipt-v1.yml',receipt_job='receipt / receipt',executor=EXEC,start=AT,expires=EXP)
             self.configs[r]=(c,pin(c))
@@ -86,6 +101,7 @@ class RB(unittest.TestCase):
                     return Response(200,dict(ref='refs/tags/'+path.rsplit('/',1)[1],object=dict(type='commit',sha=B)))
                 return oldhook(m,path,q) if oldhook else None
             peer.hook=hook
+        self.step(ZERO)
     def rest(self):return ReleaseRest(list(self.x.f.peer.items),budget=280,api_version='2022-11-28',exchange=self.x.f.peer.exchange)
     def state(self):
         inner,r,j=read_rb(self.x.store.current()[1]);return read_i4(inner),r,j
@@ -167,6 +183,10 @@ class RB(unittest.TestCase):
         self.draft();a=self.authorization();a['actor']=1;self.port.auth[a['run']]=a
         with self.assertRaises(ValueError):self.authorize(a)
         self.assertFalse(self.state()[2]['intents'])
+    def test_control_missing_before_attempt(self):
+        _,k=self.start();self.port.enabled=False
+        with self.assertRaises(ValueError):dispatch(self.x.store,k,self.port,ATTEMPT)
+        self.assertEqual(self.port.calls,0);self.assertIsNone(self.state()[2]['intents'][k]['attempt'])
     def test_draft_drift_before_attempt(self):
         _,k=self.start();self.port.peer(R).releases[-1]['body']='changed'
         with self.assertRaises(ValueError):dispatch(self.x.store,k,self.port,ATTEMPT)
