@@ -1,0 +1,32 @@
+name: MC01 COMMITS activation preparation
+on:
+  push:
+    branches: ['echo/mc01-commits-activation']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc01-commits-activation' && github.event_name == 'push' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          path: .activation-seed
+          persist-credentials: false
+      - name: Targeted activation transaction and dynamic native selection
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_SEED_FILE: .activation-seed/snapshots/current.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .activation-seed rev-parse HEAD)" = 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          python3 -B -m unittest -v test_mc01_commits_activation
+          python3 -B mc01_commits_native_selection.py
