@@ -1,0 +1,32 @@
+name: MC01 X2 authentic isolated four-source qualification
+on:
+  push:
+    branches: ['echo/mc01-x2-candidate']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualification:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc01-x2-candidate' && github.event_name == 'push' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ac466c17b929ca209383d629b7dde85f1a631658
+          path: .x2-seed
+          persist-credentials: false
+      - name: Targeted transport guards and native four-source consumer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          X2_SNAPSHOT: .x2-seed/snapshots/current.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .x2-seed rev-parse HEAD)" = ac466c17b929ca209383d629b7dde85f1a631658
+          python3 -B -m unittest -v test_mc01_x2_transport
+          python3 -B mc01_x2_qualification.py
