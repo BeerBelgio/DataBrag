@@ -77,7 +77,7 @@ class RB(unittest.TestCase):
                 if path=='/repos/demo/project/actions/runs' and q.get('event')=='release':
                     rows=self.port.runrows[r];return Response(200,dict(total_count=len(rows),workflow_runs=deepcopy(rows)))
                 if '/actions/runs/' in path and path.endswith('/attempts/1/jobs'):
-                    n=int(path.split('/')[-3]);rows=self.port.jobs.get(n,[]);return Response(200,dict(total_count=len(rows),jobs=deepcopy(rows)))
+                    n=int(path.split('/')[-4]);rows=self.port.jobs.get(n,[]);return Response(200,dict(total_count=len(rows),jobs=deepcopy(rows)))
                 if path.startswith('/repos/demo/project/actions/runs/'):
                     n=int(path.rsplit('/',1)[1]);return Response(200,next(x for x in self.port.runrows[r] if x['id']==n))
                 if path.startswith('/repos/demo/project/releases/'):
