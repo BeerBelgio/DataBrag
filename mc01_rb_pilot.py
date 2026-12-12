@@ -1,0 +1,147 @@
+"""Installable entrypoint for an explicitly authorized future pilot.
+No default config, no secret fallback, no production ref or source enrollment.
+The only mutating command is publish, guarded by exact gate and original run.
+"""
+import base64,hashlib,json,os,sys
+from contextlib import contextmanager
+from datetime import datetime,timezone
+from pathlib import Path
+from adapters import Adapter
+from mc01_candidate import OWNER,checked,require,pin,utc,oid,digest
+from mc01_adapters import LOCATORS
+from mc01_rb_authorization import acquire as acquire_owner, LABEL as OWNER_LABEL
+from mc01_rb_native import acquire as acquire_native, LABEL as RELEASE_LABEL
+from mc01_rb_intents import dispatch,request_key
+from mc01_rb_state import authorize,read_rb,reconcile
+from mc01_rb_publisher import Api,Source,owner_receipt,release_receipt
+from mc01_rb_pilot_storage import PilotStorage,REF
+from mc01_release_transport import ReleaseRest
+from mc01_recovery import STATE,SNAPSHOT
+from recovery_git import github_workspace
+from recovery_workflow import preserved_receipt
+from mc01_probe import parse
+
+CENTRAL='BeerBelgio/DataBrag';DES='BeerBelgio/Digital-EcoSystem'
+def now():return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z')
+def ev():return parse(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
+def emit(label,obj):print(label+' '+json.dumps(obj,sort_keys=True,separators=(',',':'),ensure_ascii=True),flush=True)
+def blob(api,repo,ref,path):
+    require(oid(ref) and repo in (CENTRAL,DES,*LOCATORS.values()) and not any(x in path for x in ('..','?','#','\\')),'blob scope')
+    row,_=api.request('GET','/repos/'+repo+'/contents/'+path+'?ref='+ref)
+    require(row['type']=='file' and row['path']==path and row['encoding']=='base64','blob shape')
+    b=base64.b64decode(''.join(row['content'].split()),validate=True)
+    require(len(b)==row['size'] and hashlib.sha1(f'blob {len(b)}\0'.encode()+b).hexdigest()==row['sha'],'blob identity')
+    return b
+class Proofs:
+    def __init__(self,central_token,source_token=None):self.central=Api(central_token);self.ct=central_token;self.st=source_token
+    def read_blob(self,ref,path):
+        return blob(self.central,CENTRAL if path=='.github/workflows/mc01-controlled-publish.yml' else DES,ref,path)
+    def read_source_blob(self,a,ref,path):return blob(Api(self.st),a.name,ref,path)
+    def read_receipt(self,a,j,label):
+        token=self.ct if a.name==CENTRAL else self.st
+        require(bool(token),'proof read credential')
+        old=os.environ.get('GH_TOKEN');os.environ['GH_TOKEN']=token
+        try:return preserved_receipt(a,j,label)
+        finally:
+            if old is None:os.environ.pop('GH_TOKEN',None)
+            else:os.environ['GH_TOKEN']=old
+
+def config():
+    g=parse(os.environ['MC01_RB_PILOT_GATE']);gp=os.environ['MC01_RB_PILOT_GATE_PIN'];checked(g,gp)
+    b=parse(os.environ['MC01_RB_PILOT_BUNDLE']);checked(b,g['bundle_pin']);c=b['config'];cp=g['config_pin'];checked(c,cp)
+    require(g['scope']=='AUTHENTIC_PILOT_ONLY' and g['storage_ref']==REF and g['workflow_sha']==c['workflow_sha']==os.environ['GITHUB_SHA'] and
+            os.environ['GITHUB_REPOSITORY_ID']=='1471968926' and os.environ['GITHUB_REF']=='refs/heads/main' and os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch' and
+            os.environ['GITHUB_RUN_ATTEMPT']=='1' and os.environ['GITHUB_ACTOR_ID']==str(OWNER) and
+            utc(c['start'])<=utc(now())<utc(c['expires']) and digest(c['receipt_caller_sha256']) and
+            ev()['inputs']['source']==LOCATORS[c['repository']] and ev()['inputs']['draft_tag']==g['draft_tag'] and oid(g['target']),'pilot authorization gate')
+    checked(b['scope'],c['scope_pin']);checked(b['bootstrap'],c['bootstrap_pin']);require(pin(sorted(b['denied']))==c['denied_pin'],'pilot historical binding')
+    return g,gp,b,c,cp
+def source_port(c):
+    token=os.environ['RB_SOURCE_TOKEN'];api=Api(token,budget=300)
+    # Token minted for exactly one installed source, not the existing
+    # publisher/relay/intake credentials. Admin verifies App identity.
+    installed,_=api.request('GET','/installation/repositories?per_page=100&page=1')
+    require(installed['total_count']==1 and len(installed['repositories'])==1 and str(installed['repositories'][0]['id'])==c['repository'],'source installation scope')
+    return Source(api,c['repository'])
+class Port:
+    scope='ISOLATED_ONLY'
+    def __init__(self,source,store,c,cp,proofs):
+        self.source=source;self.store=store;self.c=c;self.cp=cp;self.proofs=proofs
+        self.auth_adapter=Adapter(ReleaseRest([CENTRAL],budget=50,api_version='2022-11-28',live=True,token=lambda:proofs.ct,min_remaining=50),'1471968926',CENTRAL)
+        self.sent=False
+    def control_ready(self,r,cp):
+        return self.store.check() and r==self.c['repository'] and cp==self.cp and self.source.guard()
+    def draft(self,r,d):
+        require(r==self.c['repository'],'source scope');return self.source.draft(d)
+    def authorization(self,run,c,cp,at):
+        require(c==self.c and cp==self.cp,'owner config')
+        return acquire_owner(self.auth_adapter,run,c,cp,self.proofs,at)
+    def publish(self,r,d,tag,target,intent):
+        require(not self.sent,'one-shot publisher');self.sent=True
+        return self.source.publish(self.store,r,d,tag,target,intent)
+    def original(self,i,at):
+        a=Adapter(ReleaseRest([self.source.base.removeprefix('/repos/')],budget=100,api_version='2022-11-28',live=True,token=lambda:self.proofs.st,min_remaining=50),
+                  self.c['repository'],LOCATORS[self.c['repository']],max_pages=20)
+        return acquire_native(a,i,self.proofs,at)
+
+def run_authorize():
+    g,gp,b,c,cp=config();source=source_port(c)
+    a=owner_receipt(ev(),source,os.environ['GITHUB_RUN_ID'],c['workflow_id'],os.environ['GITHUB_SHA'],int(os.environ['GITHUB_ACTOR_ID']),now())
+    require(a['draft']==g['draft_id'] and a['target']==g['target'],'one pilot draft scope')
+    emit(OWNER_LABEL,a)
+
+def run_publish():
+    g,gp,b,c,cp=config();source=source_port(c)
+    token=os.environ['RB_STORAGE_TOKEN'];proofs=Proofs(os.environ['RB_READ_TOKEN'],os.environ['RB_SOURCE_TOKEN'])
+    with github_workspace(CENTRAL,token,metadata_token=proofs.ct) as (work,url,git):
+        store=PilotStorage(work,url,git,REF,(STATE,SNAPSHOT),gate=g,gate_pin=gp)
+        tip,files=store.current();require(tip is not None,'pilot checkpoint not prepared')
+        _,_,j=read_rb(files);port=Port(source,store,c,cp,proofs);run=os.environ['GITHUB_RUN_ID'];a=port.authorization(run,c,cp,now())
+        require(a.get('draft_digest') and a['tag']==ev()['inputs']['draft_tag'] and a['draft']==g['draft_id'] and a['target']==g['target'],'exact owner draft authorization')
+        head,k=authorize(store,a,pin(a),c,cp,port,now(),b['scope'],b['bootstrap'],b['denied'])
+        print('RB_PILOT_INTENT_PERSISTED '+head,flush=True)
+        result=dispatch(store,k,port,now());print('RB_PILOT_DISPATCH '+result,flush=True)
+        # Reconciliation is read-only against source. The independent receipt
+        # workflow may still be pending; no second mutation in any case.
+        try:
+            head=reconcile(store,k,port,now());print('RB_PILOT_RECONCILIATION_HEAD '+head,flush=True)
+        except (ValueError,TypeError,KeyError,OSError,TimeoutError):print('RB_PILOT_RECONCILIATION_PENDING',flush=True)
+
+def run_reconcile():
+    # Same original dispatch, automatic successor job. No source PATCH.
+    import time
+    g,gp,b,c,cp=config();source=source_port(c);proofs=Proofs(os.environ['RB_READ_TOKEN'],os.environ['RB_SOURCE_TOKEN'])
+    with github_workspace(CENTRAL,os.environ['RB_STORAGE_TOKEN'],metadata_token=proofs.ct) as (work,url,git):
+        store=PilotStorage(work,url,git,REF,(STATE,SNAPSHOT),gate=g,gate_pin=gp)
+        k=request_key(c['repository'],g['draft_id']);port=Port(source,store,c,cp,proofs)
+        for _ in range(8):
+            tip,files=store.current();_,_,j=read_rb(files);i=j['intents'].get(k)
+            if i is None or i['attempt'] is None:
+                print('RB_PILOT_NO_ATTEMPT',flush=True);return
+            require(i['origin']['authorization']['run']==os.environ['GITHUB_RUN_ID'],'reconcile original authorization')
+            if k in j['conflicts']:raise ValueError('controlled origin conflict')
+            if i['resolution'] is not None:
+                print('RB_PILOT_RESOLVED '+tip,flush=True);return
+            try:reconcile(store,k,port,now())
+            except (ValueError,TypeError,KeyError,OSError,TimeoutError):pass
+            time.sleep(10)
+        tip,files=store.current();_,_,j=read_rb(files)
+        require(j['intents'][k]['resolution'] is not None and k not in j['conflicts'],'pilot remains HOLD; reconcile read-only in Recovery')
+        print('RB_PILOT_RESOLVED '+tip,flush=True)
+
+def run_receipt():
+    require(os.environ['GITHUB_EVENT_NAME']=='release' and os.environ['GITHUB_RUN_ATTEMPT']=='1','native release job')
+    # Source receipt has only a read token. The journal ref is fixed, not a
+    # workflow input. Read from exact commit and verify current ref twice.
+    api=Api(os.environ['RB_READ_TOKEN'])
+    def tip():
+        r,_=api.request('GET','/repos/'+CENTRAL+'/git/ref/heads/'+REF.rsplit('/',1)[1])
+        require(r['ref']==REF and r['object']['type']=='commit' and oid(r['object']['sha']),'pilot receipt storage ref');return r['object']['sha']
+    h=tip();files={p:blob(api,CENTRAL,h,p) for p in (STATE,SNAPSHOT)};_,_,j=read_rb(files)
+    require(tip()==h,'pilot journal drift')
+    event=ev();require(str(event['repository']['id'])==os.environ['GITHUB_REPOSITORY_ID'],'source event ID')
+    obj=release_receipt(event,j,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_SHA'],int(os.environ['GITHUB_ACTOR_ID']),now())
+    emit(RELEASE_LABEL,obj)
+if __name__=='__main__':
+    require(len(sys.argv)==2 and sys.argv[1] in ('authorize','publish','reconcile','receipt'),'explicit pilot command')
+    {'authorize':run_authorize,'publish':run_publish,'reconcile':run_reconcile,'receipt':run_receipt}[sys.argv[1]]()

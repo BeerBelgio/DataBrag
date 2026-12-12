@@ -6,7 +6,7 @@ No authentic administrative closure issuer or production writer exists here.
 from copy import deepcopy
 from mc01_candidate import (SOURCES,SCOPES,checked,pin,require,utc,group,origin_digest,enrolled,oid)
 from mc01_adapters import LOCATORS,acquire_graph,guard,reaches
-from mc01_prospective import release_coverage
+from mc01_rb_b2 import coverage as b2_coverage,observe,no_overlap
 from mc01_release_custody import empty as r_empty,validate as r_validate,preserve as r_preserve,collect
 from mc01_r_state import KEY as R_KEY
 from mc01_i4_state import read_i4,actual_cycle
@@ -27,7 +27,9 @@ def rb_proof(i,e):
                 receipt=res['native_pin'],verifier=e['verifier'],authority=e['authority'],boundary=e['boundary'])
 
 def read_rb(files):
-    c=RecoveryCodec();payload=c.unseal(files[STATE]);j=validate(payload.pop(KEY,empty()));r=r_validate(payload.pop(R_KEY,r_empty()))
+    c=RecoveryCodec();payload=c.unseal(files[STATE]);j=payload.pop(KEY,empty());
+    if j['schema']=='mc01-controlled-publication/1':j=dict(j,schema='mc01-controlled-publication/2',alternatives={})
+    j=validate(j);r=r_validate(payload.pop(R_KEY,r_empty()))
     inner={STATE:c.seal(payload),SNAPSHOT:files[SNAPSHOT]}
     core,ext,_,_,_,_=read_i4(inner,c)
     for o in ext['origins']['RELEASES'].values():
@@ -58,7 +60,7 @@ def require_sealed(inner,c):
 def authorize(storage,a,ap,c,cp,port,at,scope,bootstrap,denied):
     local(storage);tip,files=storage.current();inner,_,j=read_rb(files)
     require_sealed(inner,c)
-    require(port.scope=='ISOLATED_ONLY' and port.exclusive(a['repository'],cp) and port.authorization(a['run'],c,cp,at)==a,'independent owner dispatch/control unavailable')
+    require(port.scope=='ISOLATED_ONLY' and port.control_ready(a['repository'],cp) and port.authorization(a['run'],c,cp,at)==a,'independent owner dispatch/control unavailable')
     new,k=add(j,a,ap,c,cp,port.draft(a['repository'],a['draft']),at,scope,bootstrap,denied)
     return save_journal(storage,tip,files,new),k
 
@@ -107,8 +109,8 @@ def controlled_plan(transport,core,ext,j,boundary,bp,enrollments,bootstraps,conf
         cfg,cp=configs[r];checked(cfg,cp)
         require(cfg['repository']==r and cfg['boundary']==bp and cfg['authority']==e['authority'] and cfg['verifier']==e['verifier'] and
                 cfg['scope']=='ISOLATED_ONLY' and utc(cfg['start'])<=utc(at)<utc(cfg['expires']),'controlled lane enrollment')
-        # A modeled exclusive port is necessary even for zero in this
-        # campaign. It is not a live administrative proof or event oracle.
+        # B2: authenticate the controlled journal/publisher path, not
+        # universal exclusivity of GitHub release operations.
         require(port.exclusive(r,cp),'controlled domain not established')
         a=Adapter(transport,r,LOCATORS[r],max_pages=20);g=acquire_graph(a,s['start'],expected_tip=core['scopes'][r]['commit']['head'])
         boot,bootpin,denied=bootstraps[r];checked(boot,bootpin)
@@ -142,8 +144,8 @@ def controlled_plan(transport,core,ext,j,boundary,bp,enrollments,bootstraps,conf
                            fingerprint=pin([r,native,p['tag'],p['target'],p['at']]),proof=origin_digest('release',p),verdict='ELIGIBLE')
             events.append(dict(id=native,tag=p['tag'],target=p['target'],at=p['at']))
         archive=dict(repository=r,boundary=bp,head=g.tip,start=cfg['start'],at=at,
-                     continuity_proof=pin(['ISOLATED_CONTROLLED_DOMAIN',cp,pin(j)]),events=sorted(events,key=lambda x:int(x['id'])))
-        coverage[(r,kind)]=release_coverage(a,g,s,bp,boot,bootpin,denied,archive,pin(archive),q,at)
+                     continuity_proof=pin(['B2_CONTROLLED_DOMAIN',cp,pin(j)]),events=sorted(events,key=lambda x:int(x['id'])))
+        coverage[(r,kind)]=b2_coverage(a,g,s,bp,boot,bootpin,denied,archive,pin(archive),q,at,j)
     require(all(origins.get(k)==v for k,v in old.items()),'prior origin missing')
     return dict(boundary=b,boundary_pin=bp,coverage=coverage,coverage_pins={k:pin(v) for k,v in coverage.items()},origins=origins,enrollment_pins={r:ep for r,(_,ep) in enrollments.items()})
 
@@ -151,6 +153,9 @@ def cycle(storage,seed,authority,authority_pin,transport,notice,catalog,at,plans
           release_transport,release_boundary,bootstraps,enrollments,configs,port,ordinary_configs=None,ordinary_providers=None):
     from adapters import Adapter
     from mc01_release_transport import ReleaseRest
+    # Projection remains local-only even when the publication pilot uses a remote ref.
+    from pathlib import Path
+    require(storage.ref=='refs/heads/mc01-isolated' and Path(storage.address).is_absolute(),'local projection only')
     local(storage);tip,files=storage.current();inner,old_r,j=read_rb(files);core,ext,_,_,_,_=read_i4(inner)
     new_r=deepcopy(old_r);new_j=deepcopy(j);plans=dict(plans);require('RELEASES' not in plans,'RB plan ownership')
     separate=isinstance(release_transport,ReleaseRest) and release_transport is not transport
@@ -160,6 +165,10 @@ def cycle(storage,seed,authority,authority_pin,transport,notice,catalog,at,plans
         for r,(cfg,cp) in (ordinary_configs or {}).items():
             try:new_r,_=collect(Adapter(release_transport,r,LOCATORS[r],max_pages=20),cfg,cp,ordinary_providers[r],new_r,at)
             except (ValueError,TypeError,KeyError,OSError,TimeoutError):pass
+        for r,(boot,bp,denied) in bootstraps.items():
+            try:
+                checked(boot,bp);new_j=observe(Adapter(release_transport,r,LOCATORS[r],max_pages=20),new_j,boot,denied)
+            except (ValueError,TypeError,KeyError,OSError,TimeoutError):separate=False
         for k,i in j['intents'].items():
             if i['attempt'] is None:continue
             try:

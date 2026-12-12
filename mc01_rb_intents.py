@@ -7,10 +7,10 @@ from pathlib import Path
 from mc01_candidate import OWNER,SOURCES,checked,digest,native_id,oid,pin,require,utc,group
 from mc01_release_custody import TAG
 
-SCHEMA='mc01-controlled-publication/1'
+SCHEMA='mc01-controlled-publication/2'
 AUTH='mc01-rb-owner-dispatch/1'
 
-def empty():return dict(schema=SCHEMA,intents={},conflicts={})
+def empty():return dict(schema=SCHEMA,intents={},conflicts={},alternatives={})
 
 def request_key(r,draft):return group(r,'release-intent',draft)
 
@@ -21,12 +21,12 @@ def auth_checked(a,ap,config,cp,at):
             digest(config['verifier']) and digest(config['scope_pin']) and digest(config['bootstrap_pin']) and digest(config['denied_pin']) and oid(config['workflow_sha']) and native_id(config['workflow_id']) and digest(config['dispatch_workflow_sha256']) and config['dispatch_branch']=='main' and oid(config['receipt_ref']) and digest(config['receipt_verifier']) and native_id(config['receipt_workflow']) and config['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml' and config['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml' and config['receipt_job']=='receipt / receipt' and
             type(config['executor']) is int and config['executor']>0 and config['executor']!=OWNER and
             utc(config['start'])<=utc(at)<utc(config['expires']),'isolated config')
-    require(set(a)=={'schema','repository','draft','tag','target','actor','triggering_actor','event','attempt','run','workflow_id','workflow_sha','at','operation'} and
+    require(set(a) in ({'schema','repository','draft','tag','target','actor','triggering_actor','event','attempt','run','workflow_id','workflow_sha','at','operation'},{'schema','repository','draft','tag','target','actor','triggering_actor','event','attempt','run','workflow_id','workflow_sha','at','operation','draft_digest'}) and
             a['schema']==AUTH and a['operation'] in ('PUBLISH','CANCEL') and a['repository']==config['repository'] and native_id(a['draft']) and
             isinstance(a['tag'],str) and TAG.fullmatch(a['tag']) and oid(a['target']) and
             a['actor']==a['triggering_actor']==OWNER and a['event']=='workflow_dispatch' and a['attempt']==1 and
             native_id(a['run']) and a['workflow_id']==config['workflow_id'] and a['workflow_sha']==config['workflow_sha'] and
-            utc(config['start'])<=utc(a['at'])<=utc(at),'owner dispatch binding')
+            utc(config['start'])<=utc(a['at'])<=utc(at) and ('draft_digest' not in a or digest(a['draft_digest'])),'owner dispatch binding')
     return a
 
 def draft_checked(d,a):
@@ -35,17 +35,20 @@ def draft_checked(d,a):
     # Bind title, notes and assets without storing their contents.
     assets=d.get('assets',[]);require(type(assets) is list,'assets')
     require(all(x.get('state')=='uploaded' for x in assets),'draft asset incomplete')
-    return pin([d.get('name'),d.get('body'),sorted((str(x['id']),x['name'],x['size'],x.get('digest')) for x in assets)])
+    ids=[str(x['id']) for x in assets];require(len(ids)==len(set(ids)),'duplicate asset')
+    return pin([str(d['id']),d['tag_name'],d['target_commitish'],d.get('name'),d.get('body'),sorted((str(x['id']),x['name'],x['size'],x.get('digest'),x.get('label'),x.get('content_type')) for x in assets)])
 
 def validate(j):
-    require(set(j)=={'schema','intents','conflicts'} and j['schema']==SCHEMA and set(j['conflicts'])<=set(j['intents']) and all(v=='NATIVE_ORIGIN_CONFLICT' for v in j['conflicts'].values()),'intent journal')
+    require(set(j)=={'schema','intents','conflicts','alternatives'} and j['schema']==SCHEMA and set(j['conflicts'])<=set(j['intents']) and all(v=='NATIVE_ORIGIN_CONFLICT' for v in j['conflicts'].values()),'intent journal')
+    from mc01_rb_b2 import validate_alternatives
+    validate_alternatives(j['alternatives'])
     seen=set()
     for k,i in j['intents'].items():
         require(set(i)=={'origin','origin_pin','attempt','resolution'} and checked(i['origin'],i['origin_pin'])==i['origin'],'intent shape')
         o=i['origin'];a=o['authorization'];c=o['config']
         auth_checked(a,o['authorization_pin'],c,o['config_pin'],o['recorded_at'])
         require(a['operation']=='PUBLISH','origin operation')
-        require(k==request_key(a['repository'],a['draft']) and digest(o['draft_digest']),'intent identity')
+        require(k==request_key(a['repository'],a['draft']) and digest(o['draft_digest']) and ('draft_digest' not in a or a['draft_digest']==o['draft_digest']),'intent identity')
         t=(a['repository'],a['tag']);require(t not in seen,'intent tag reuse');seen.add(t)
         attempt=i['attempt'];resolution=i['resolution']
         if attempt is not None:
@@ -66,6 +69,7 @@ def validate(j):
 def preserve(old,new):
     validate(old);validate(new)
     require(all(new['conflicts'].get(k)==v for k,v in old['conflicts'].items()),'conflict archive drift')
+    require(all(new['alternatives'].get(k)==v for k,v in old['alternatives'].items()),'alternative archive drift')
     for k,i in old['intents'].items():
         n=new['intents'].get(k)
         require(n is not None and n['origin']==i['origin'] and n['origin_pin']==i['origin_pin'] and
@@ -83,7 +87,10 @@ def add(j,a,ap,c,cp,d,at,scope,bootstrap,denied):
     require(scope['repository']==a['repository'] and bootstrap['repository']==a['repository'] and
             a['draft'] not in set(denied)|{x['id'] for x in bootstrap['releases']} and
             a['tag'] not in bootstrap['tags'] and group(a['repository'],'release',a['tag']) not in set(scope['represented'])|set(scope['review'])|set(scope['transition']),'historical draft/tag')
-    o=dict(authorization=deepcopy(a),authorization_pin=ap,config=deepcopy(c),config_pin=cp,recorded_at=at,draft_digest=draft_checked(d,a))
+    require(all(v['repository']!=a['repository'] or (v['id']!=a['draft'] and v['tag']!=a['tag']) for v in out['alternatives'].values()),'observed alternative identity reserved')
+    dd=draft_checked(d,a)
+    require('draft_digest' not in a or a['draft_digest']==dd,'authorized draft drift')
+    o=dict(authorization=deepcopy(a),authorization_pin=ap,config=deepcopy(c),config_pin=cp,recorded_at=at,draft_digest=dd)
     out['intents'][k]=dict(origin=o,origin_pin=pin(o),attempt=None,resolution=None)
     return preserve(j,out),k
 
@@ -99,6 +106,7 @@ def native_checked(i,n,np,at):
     import json
     from mc01_probe import parse
     expected={k:n[k] for k in ('schema','intent','repository','release','tag','target','published_at','executor','run','attempt')}
+    if 'draft_digest' in a:expected['draft_digest']=a['draft_digest']
     require(parse(n['receipt'])==expected,'controlled original receipt bytes')
     return n
 
@@ -121,6 +129,9 @@ def cancel(j,k,a,ap,c,cp,at):
     return preserve(j,out)
 
 def local(storage):
+    # A separately gated authentic pilot may use only the explicit non-LIVE ref.
+    from mc01_rb_pilot_storage import PilotStorage
+    if type(storage) is PilotStorage:storage.check();return
     require(storage.ref=='refs/heads/mc01-isolated' and Path(storage.address).is_absolute() and
             Path(storage.address).is_dir() and not Path(storage.address).is_symlink(),'isolated local storage only')
 
@@ -135,7 +146,9 @@ def dispatch(storage,k,port,at):
     o=i['origin'];a=o['authorization'];c=o['config']
     auth_checked(a,o['authorization_pin'],c,o['config_pin'],at)
     require_sealed(inner,c)
-    require(port.scope=='ISOLATED_ONLY' and port.exclusive(a['repository'],o['config_pin']) and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'draft changed before publish')
+    from mc01_rb_b2 import no_overlap
+    no_overlap(j,a['repository'])
+    require(port.scope=='ISOLATED_ONLY' and port.control_ready(a['repository'],o['config_pin']) and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'draft changed before publish')
     n=deepcopy(j);n['intents'][k]['attempt']=dict(at=at,readback_head=tip)
     head=save_journal(storage,tip,files,n)
     require(storage.head()==head and read_rb(storage.read(head))[2]==n,'attempt readback')

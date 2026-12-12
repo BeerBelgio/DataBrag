@@ -1,0 +1,9 @@
+name: MC01 controlled publication receipt
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  receipt:
+    uses: BeerBelgio/Digital-EcoSystem/.github/workflows/mc01-controlled-receipt-v1.yml@@EXACT_ACCEPTED_DES_CENTRAL_SHA@

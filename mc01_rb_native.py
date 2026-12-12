@@ -37,6 +37,9 @@ def acquire(adapter,intent,proofs,at):
                 run['actor']['id']==run['triggering_actor']['id']==c['executor'] and
                 len(refs)==1 and refs[0]['sha']==c['receipt_ref'] and
                 refs[0]['path']=='BeerBelgio/Digital-EcoSystem/'+c['receipt_reusable']+'@'+c['receipt_ref'],'controlled source run')
+        if 'receipt_caller_sha256' in c:
+            caller=proofs.read_source_blob(adapter,run['head_sha'],c['receipt_caller'])
+            require(type(caller) is bytes and hashlib.sha256(caller).hexdigest()==c['receipt_caller_sha256'],'controlled caller bytes')
         jobs,_=adapter.pages(path+'/attempts/1/jobs',envelope='jobs',key='id')
         jobs=[j for j in jobs if j['name']==c['receipt_job']]
         require(len(jobs)==1,'controlled original job')

@@ -28,7 +28,7 @@ class Port:
     scope='ISOLATED_ONLY'
     def __init__(self,test):
         self.t=test;self.auth={};self.calls=0;self.mode='normal';self.enabled=True;self.logs={};self.runrows={r:[] for r in SOURCES};self.jobs={}
-    def exclusive(self,r,cp):return self.enabled and cp==self.t.configs[r][1]
+    def control_ready(self,r,cp):return self.enabled and cp==self.t.configs[r][1]
     def peer(self,r):return self.t.x.f.peer.items[LOCATORS[r]]
     def authorization(self,run,c,cp,at):
         outer=self
@@ -174,9 +174,22 @@ class RB(unittest.TestCase):
         self.assertIsNotNone(self.state()[2]['intents'][k]['attempt']);self.assertIsNone(self.state()[2]['intents'][k]['resolution'])
     def test_alternative_current_publication_and_missing_control(self):
         self.port.peer(R).releases.append(release(3,published_at=PUBLISHED))
-        _,o=self.step(LATER);self.assertEqual(o['RELEASES'],'HOLD')
+        _,o=self.step(LATER);self.assertEqual(o['RELEASES'],'QUALIFIED_ISOLATED')
+        self.assertEqual(self.values()['RELEASES'],19);old=self.state()[2]['alternatives'];self.assertEqual(len(old),1)
         self.port.peer(R).releases.pop();self.port.enabled=False
+        _,o=self.step(AFTER);self.assertEqual(o['RELEASES'],'HOLD');self.assertEqual(self.state()[2]['alternatives'],old)
+    def test_alternative_interference_is_durable(self):
+        _,k=self.start();self.port.peer(R).releases.append(release(3,tag_name='v2',published_at=PUBLISHED))
+        _,o=self.step(LATER);self.assertEqual(o['RELEASES'],'HOLD')
+        self.port.peer(R).releases.pop()
         _,o=self.step(AFTER);self.assertEqual(o['RELEASES'],'HOLD')
+        with self.assertRaises(ValueError):dispatch(self.x.store,k,self.port,ATTEMPT)
+        self.assertEqual(self.port.calls,0)
+    def test_alternative_and_controlled_increment(self):
+        self.port.peer(R).releases.append(release(3,published_at=PUBLISHED))
+        _,k=self.start();dispatch(self.x.store,k,self.port,ATTEMPT)
+        _,o=self.step(LATER);self.assertEqual(o['RELEASES'],'QUALIFIED_ISOLATED')
+        self.assertEqual(self.values()['RELEASES'],20);self.assertEqual(len(self.state()[2]['alternatives']),1)
     def test_preexisting_draft_and_wrong_actor(self):
         self.draft(1)
         with self.assertRaises(ValueError):self.authorize(self.authorization(1))

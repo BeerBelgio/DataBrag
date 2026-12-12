@@ -1,0 +1,114 @@
+name: Publish controlled release (MC01 pilot)
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Repository containing the prepared draft
+        type: choice
+        required: true
+        options:
+          - BeerBelgio/b4-m4l
+          - BeerBelgio/index-html
+          - BeerBelgio/beerbelgio.github.io
+          - BeerBelgio/Digital-EcoSystem
+      draft_tag:
+        description: Tag of the existing draft
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: mc01-rb-pilot-storage
+  cancel-in-progress: false
+jobs:
+  authorize:
+    if: ${{ github.repository_id == '1471968926' && github.actor_id == '310602177' && github.run_attempt == '1' && github.ref == 'refs/heads/main' && vars.MC01_RB_PILOT_ENABLED == '1' }}
+    environment: mc01-rb-pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: source
+        with:
+          app-id: ${{ vars.RB_PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.RB_PUBLISHER_PRIVATE_KEY }}
+          owner: BeerBelgio
+          repositories: ${{ vars.RB_PILOT_SOURCE_NAME }}
+          permission-contents: write
+          permission-actions: read
+      - name: Record original owner authorization
+        env:
+          MC01_RB_PILOT_GATE: ${{ vars.MC01_RB_PILOT_GATE }}
+          MC01_RB_PILOT_GATE_PIN: ${{ vars.MC01_RB_PILOT_GATE_PIN }}
+          MC01_RB_PILOT_BUNDLE: ${{ vars.MC01_RB_PILOT_BUNDLE }}
+          RB_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
+        run: python3 -B mc01_rb_pilot.py authorize
+  publish:
+    needs: authorize
+    if: ${{ github.repository_id == '1471968926' && github.actor_id == '310602177' && github.run_attempt == '1' && github.ref == 'refs/heads/main' && vars.MC01_RB_PILOT_ENABLED == '1' }}
+    environment: mc01-rb-pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: source
+        with:
+          app-id: ${{ vars.RB_PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.RB_PUBLISHER_PRIVATE_KEY }}
+          owner: BeerBelgio
+          repositories: ${{ vars.RB_PILOT_SOURCE_NAME }}
+          permission-contents: write
+          permission-actions: read
+      - name: Persist intent and one-shot publish
+        env:
+          MC01_RB_PILOT_GATE: ${{ vars.MC01_RB_PILOT_GATE }}
+          MC01_RB_PILOT_GATE_PIN: ${{ vars.MC01_RB_PILOT_GATE_PIN }}
+          MC01_RB_PILOT_BUNDLE: ${{ vars.MC01_RB_PILOT_BUNDLE }}
+          RB_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
+          RB_READ_TOKEN: ${{ github.token }}
+          RB_STORAGE_TOKEN: ${{ github.token }}
+        run: python3 -B mc01_rb_pilot.py publish
+  reconcile:
+    needs: [authorize, publish]
+    if: ${{ always() && needs.authorize.result == 'success' && github.repository_id == '1471968926' && github.actor_id == '310602177' && github.run_attempt == '1' && github.ref == 'refs/heads/main' && vars.MC01_RB_PILOT_ENABLED == '1' }}
+    environment: mc01-rb-pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: source
+        with:
+          app-id: ${{ vars.RB_PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.RB_PUBLISHER_PRIVATE_KEY }}
+          owner: BeerBelgio
+          repositories: ${{ vars.RB_PILOT_SOURCE_NAME }}
+          permission-contents: write
+          permission-actions: read
+      - name: Reconcile original receipt without another publication
+        env:
+          MC01_RB_PILOT_GATE: ${{ vars.MC01_RB_PILOT_GATE }}
+          MC01_RB_PILOT_GATE_PIN: ${{ vars.MC01_RB_PILOT_GATE_PIN }}
+          MC01_RB_PILOT_BUNDLE: ${{ vars.MC01_RB_PILOT_BUNDLE }}
+          RB_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
+          RB_READ_TOKEN: ${{ github.token }}
+          RB_STORAGE_TOKEN: ${{ github.token }}
+        run: python3 -B mc01_rb_pilot.py reconcile
