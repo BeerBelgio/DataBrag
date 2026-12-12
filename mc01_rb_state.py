@@ -53,19 +53,26 @@ def save_journal(storage,tip,files,j):
     raw=pack(inner,r,j);head=storage.save(tip,raw)
     require(storage.head()==head and storage.read(head)==raw,'journal CAS exact readback');return head
 
-def require_sealed(inner,c):
+def require_sealed(inner,c,j=None):
+    if 'control_repository' in c:
+        from mc01_rb_pilot_scope import require_seal
+        require_seal(j,c,pin(c));return
     lane=read_i4(inner)[4]['lanes']['RELEASES']
     require(lane['sealed'] is not None and lane['sealed']['boundary']==c['boundary'],'controlled boundary not sealed')
 
 def authorize(storage,a,ap,c,cp,port,at,scope,bootstrap,denied):
     local(storage);tip,files=storage.current();inner,_,j=read_rb(files)
-    require_sealed(inner,c)
+    require_sealed(inner,c,j)
+    from mc01_rb_pilot_storage import PilotStorage
+    if type(storage) is PilotStorage:storage.check_publish()
     require(port.scope=='ISOLATED_ONLY' and port.control_ready(a['repository'],cp) and port.authorization(a['run'],c,cp,at)==a,'independent owner dispatch/control unavailable')
     new,k=add(j,a,ap,c,cp,port.draft(a['repository'],a['draft']),at,scope,bootstrap,denied)
     return save_journal(storage,tip,files,new),k
 
 def cancel_authorized(storage,k,a,ap,c,cp,port,at):
     local(storage);tip,files=storage.current();_,_,j=read_rb(files)
+    from mc01_rb_pilot_storage import PilotStorage
+    if type(storage) is PilotStorage:storage.check_publish()
     require(port.scope=='ISOLATED_ONLY' and port.authorization(a['run'],c,cp,at)==a,'independent cancel authorization unavailable')
     return save_journal(storage,tip,files,cancel(j,k,a,ap,c,cp,at))
 
@@ -156,7 +163,7 @@ def cycle(storage,seed,authority,authority_pin,transport,notice,catalog,at,plans
     # Projection remains local-only even when the publication pilot uses a remote ref.
     from pathlib import Path
     require(storage.ref=='refs/heads/mc01-isolated' and Path(storage.address).is_absolute(),'local projection only')
-    local(storage);tip,files=storage.current();inner,old_r,j=read_rb(files);core,ext,_,_,_,_=read_i4(inner)
+    local(storage);tip,files=storage.current();inner,old_r,j=read_rb(files);require('pilot_seal' not in j,'NO_CREDIT pilot journal cannot enter projection');core,ext,_,_,_,_=read_i4(inner)
     new_r=deepcopy(old_r);new_j=deepcopy(j);plans=dict(plans);require('RELEASES' not in plans,'RB plan ownership')
     separate=isinstance(release_transport,ReleaseRest) and release_transport is not transport
     if separate:

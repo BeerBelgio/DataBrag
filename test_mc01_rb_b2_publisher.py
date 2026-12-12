@@ -71,8 +71,8 @@ class Publisher(unittest.TestCase):
         with self.assertRaises(ValueError):api.request('PATCH','/repos/'+LOCATORS[R]+'/releases/2',dict(body='changed'))
         self.assertEqual(api.requests,1)
     def test_pilot_guard_rejects_live_ref(self):
-        g=dict(scope='AUTHENTIC_PILOT_ONLY',storage_ref=REF,workflow_sha=SHA,config_pin=pin('config'))
-        env=dict(MC01_RB_PILOT_GATE_PIN=pin(g),GITHUB_REPOSITORY_ID='1471968926',GITHUB_EVENT_NAME='workflow_dispatch',GITHUB_REF='refs/heads/main',
+        g=dict(scope='AUTHENTIC_PILOT_ONLY',storage_ref=REF,workflow_sha=SHA,config_pin=pin('config'),control_repository='900001001',control_locator='BeerBelgio/mc01-rb-pilot-custody')
+        env=dict(MC01_RB_PILOT_GATE_PIN=pin(g),GITHUB_REPOSITORY_ID='900001001',GITHUB_REPOSITORY='BeerBelgio/mc01-rb-pilot-custody',GITHUB_WORKFLOW_REF='BeerBelgio/mc01-rb-pilot-custody/.github/workflows/mc01-controlled-publish.yml@refs/heads/main',GITHUB_EVENT_NAME='workflow_dispatch',GITHUB_REF='refs/heads/main',
                  GITHUB_SHA=SHA,GITHUB_RUN_ATTEMPT='1',GITHUB_ACTOR_ID=str(OWNER))
         with patch.dict(os.environ,env,clear=False):
             PilotStorage(None,URL,None,REF,(STATE,SNAPSHOT),gate=g,gate_pin=pin(g))
@@ -86,7 +86,7 @@ class Publisher(unittest.TestCase):
         original=f.x.store
         # The production gate is not bypassed in the publisher; a test-only
         # patch supplies an isolated local GitFiles destination.
-        with patch.object(PilotStorage,'check',return_value=True):
+        with patch.object(PilotStorage,'check',return_value=True), patch.object(PilotStorage,'check_publish',return_value=True), patch('mc01_rb_pilot_storage.push_guard',return_value=True):
             store=PilotStorage(original.work,original.address,original.run,original.ref,(STATE,SNAPSHOT),gate=gate,gate_pin=pin(gate))
             f.port.draft=lambda r,d:self.source.draft(d)
             f.port.publish=lambda r,d,tag,target,intent:self.source.publish(store,r,d,tag,target,intent)

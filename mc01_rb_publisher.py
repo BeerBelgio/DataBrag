@@ -8,11 +8,12 @@ from urllib.parse import quote
 from mc01_candidate import OWNER,checked,require,oid,native_id,pin,utc
 from mc01_adapters import LOCATORS
 from mc01_rb_intents import TAG,draft_checked,request_key
+from mc01_rb_pilot_scope import source_locator,control_identity
 
 class Api:
-    def __init__(self,token,*,exchange=None,budget=150):
+    def __init__(self,token,*,exchange=None,budget=150,read_only=False):
         require(isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9_\-.]+',token),'explicit credential')
-        self.token=token;self.exchange=exchange or self._https;self.budget=budget;self.requests=0
+        self.token=token;self.exchange=exchange or self._https;self.budget=budget;self.requests=0;self.read_only=read_only
     def _https(self,method,path,headers,data):
         c=http.client.HTTPSConnection('api.github.com',443,timeout=20,context=ssl.create_default_context())
         try:
@@ -24,6 +25,7 @@ class Api:
         require(method in ('GET','PATCH') and path.startswith('/') and not path.startswith('//') and
                 not any(x in path for x in ('\r','\n','#','\\')) and self.requests<self.budget,'request guard')
         if method=='PATCH':
+            require(not self.read_only,'read-only source credential')
             require(re.fullmatch(r'/repos/BeerBelgio/[A-Za-z0-9_.-]+/releases/[1-9][0-9]*',path) and
                     set(payload)=={'draft','target_commitish'} and payload['draft'] is False and oid(payload['target_commitish']),'PATCH allowlist')
         else:require(payload is None,'GET body')
@@ -40,11 +42,12 @@ class Api:
         return result,headers
 
 class Source:
-    def __init__(self,api,repo):
-        require(repo in LOCATORS,'pilot registered source');self.api=api;self.repo=repo;self.base='/repos/'+LOCATORS[repo]
+    def __init__(self,api,repo,config=None):
+        self.config=config or dict(repository=repo);require(self.config['repository']==repo,'source config')
+        self.locator=source_locator(self.config);self.api=api;self.repo=repo;self.base='/repos/'+self.locator
     def get(self,path,**kw):return self.api.request('GET',self.base+path,**kw)[0]
     def guard(self):
-        x=self.get('');require(str(x['id'])==self.repo and x['full_name']==LOCATORS[self.repo] and x['archived'] is False and x['private'] is False and x['default_branch']=='main','repository identity')
+        x=self.get('');require(str(x['id'])==self.repo and x['full_name']==self.locator and x['archived'] is False and x['private'] is False and x['default_branch']=='main','repository identity')
         return True
     def pages(self,path):
         from adapters import next_page
@@ -100,12 +103,12 @@ class Source:
     def publish(self,storage,r,d,tag,target,intent):
         from mc01_rb_pilot_storage import PilotStorage
         from mc01_rb_state import read_rb,require_sealed
-        require(type(storage) is PilotStorage and storage.check() and r==self.repo,'publisher not authorized outside pilot')
+        require(type(storage) is PilotStorage and storage.check_publish() and r==self.repo,'publisher not authorized outside pilot')
         head,files=storage.current();inner,_,j=read_rb(files);i=j['intents'][request_key(r,d)]
         a=i['origin']['authorization'];require(i['origin_pin']==intent and i['attempt'] is not None and i['resolution'] is None and
             request_key(r,d) not in j['conflicts'] and a['tag']==tag and a['target']==target and a.get('draft_digest')==i['origin']['draft_digest'],'intent/attempt binding')
         require(storage.gate['config_pin']==i['origin']['config_pin'] and storage.gate['draft_id']==d and storage.gate['draft_tag']==tag and storage.gate['target']==target,'pilot exact request gate')
-        require_sealed(inner,i['origin']['config'])
+        require_sealed(inner,i['origin']['config'],j)
         require(draft_checked(self.draft(d),a)==i['origin']['draft_digest'] and storage.head()==head,'prepublication readback drift')
         # No retry, redirect, title/body/asset modification or alternate create.
         result,_=self.api.request('PATCH',self.base+'/releases/'+d,dict(draft=False,target_commitish=target))
@@ -119,8 +122,8 @@ def release_content_digest(row,assets,a):
     return draft_checked(d,a)
 
 def owner_receipt(event,source,run,workflow_id,sha,actor,at):
-    require(event['sender']['id']==actor==OWNER and event['repository']['id']==1471968926 and oid(sha) and native_id(run) and native_id(workflow_id),'owner event')
-    inputs=event['inputs'];require(set(inputs)=={'source','draft_tag'} and inputs['source']==LOCATORS[source.repo] and TAG.fullmatch(inputs['draft_tag']),'dispatch inputs')
+    require(event['sender']['id']==actor==OWNER and str(event['repository']['id'])==control_identity(source.config)[0] and oid(sha) and native_id(run) and native_id(workflow_id),'owner event')
+    inputs=event['inputs'];require(set(inputs)=={'source','draft_tag'} and inputs['source']==source.locator and TAG.fullmatch(inputs['draft_tag']),'dispatch inputs')
     rows=source.pages('/releases');matches=[x for x in rows if x['draft'] is True and x['prerelease'] is False and x['tag_name']==inputs['draft_tag']]
     require(len(matches)==1,'unique draft tag')
     d=source.draft(str(matches[0]['id']));require(d['tag_name']==inputs['draft_tag'],'draft tag drift');a=dict(schema='mc01-rb-owner-dispatch/1',repository=source.repo,draft=str(d['id']),tag=d['tag_name'],target=d['target_commitish'],
@@ -131,7 +134,7 @@ def release_receipt(event,j,run,sha,actor,at):
     require(event['action']=='published' and event['sender']['id']==actor and native_id(run) and oid(sha),'native release event')
     r=str(event['repository']['id']);row=event['release'];d=str(row['id'])
     i=j['intents'][request_key(r,d)];a=i['origin']['authorization'];c=i['origin']['config']
-    require(event['repository']['full_name']==LOCATORS[r] and actor==c['executor'] and i['attempt'] is not None and
+    require(event['repository']['full_name']==source_locator(c) and actor==c['executor'] and i['attempt'] is not None and
             i['resolution'] is None and request_key(r,d) not in j['conflicts'] and row['draft'] is False and row['prerelease'] is False and
             row['tag_name']==a['tag'] and sha==a['target'] and utc(i['attempt']['at'])<=utc(row['published_at'])<=utc(at),'release intent binding')
     out=dict(schema='DES_RECOVERY_RELEASE_CONTROLLED_V1',intent=i['origin_pin'],repository=r,release=d,tag=a['tag'],target=sha,
@@ -141,7 +144,7 @@ def release_receipt(event,j,run,sha,actor,at):
         out['draft_digest']=a['draft_digest']
     return out
 
-def classify_release_event(event,j,run,sha,actor,at,expected_executor):
+def classify_release_event(event,j,run,sha,actor,at,expected_executor,config=None):
     """Alternative publication is not an error merely because it exists.
     Source log is an observation, not a coverage proof or an eligible receipt.
     The configured dedicated publisher may never publish without an intent.
@@ -150,7 +153,7 @@ def classify_release_event(event,j,run,sha,actor,at,expected_executor):
     require(type(expected_executor) is int and expected_executor>0 and expected_executor!=OWNER and
             event['action']=='published' and event['sender']['id']==actor and native_id(run) and oid(sha),'native event context')
     r=str(event['repository']['id']);row=event['release'];d=str(row['id'])
-    require(r in LOCATORS and event['repository']['full_name']==LOCATORS[r] and native_id(d),'native source')
+    require((config is None or config['repository']==r) and event['repository']['full_name']==source_locator(config or dict(repository=r)) and native_id(d),'native source')
     k=request_key(r,d)
     if k in j['intents']:
         require(j['intents'][k]['origin']['config']['executor']==expected_executor,'executor configuration drift')
@@ -158,4 +161,4 @@ def classify_release_event(event,j,run,sha,actor,at,expected_executor):
     require(actor!=expected_executor and all(a['tag']!=row['tag_name'] for a in reserved(j,r)),'unreserved publisher or reserved tag interference')
     if row['prerelease'] is True:
         return 'MC01_RB_OUTSIDE_STABLE_DOMAIN',dict(repository=r,id=d,run=run)
-    return 'MC01_RB_ALTERNATIVE_OBSERVED',dict(observation(r,row),run=run,sender=actor,observed_head=sha)
+    return 'MC01_RB_ALTERNATIVE_OBSERVED',dict(observation(r,row,config=config),run=run,sender=actor,observed_head=sha)

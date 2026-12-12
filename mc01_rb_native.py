@@ -13,7 +13,11 @@ class NativeConflict(ValueError):pass
 def acquire(adapter,intent,proofs,at):
     o=intent['origin'];auth=o['authorization'];c=o['config'];r=adapter.repo
     require(r==auth['repository'] and intent['attempt'] is not None,'controlled receipt scope')
-    before=guard(adapter);head=adapter.head()
+    from mc01_rb_pilot_scope import source_locator
+    def source_guard():
+        require(adapter.name==source_locator(c),'native source locator')
+        g=adapter.guard();p=g['payload'];require(g['id']==r and p['full_name']==adapter.name and p['private'] is False and p['archived'] is False and p['default_branch']=='main','native source guard');return g
+    before=source_guard();head=adapter.head()
     raw=proofs.read_blob(c['receipt_ref'],c['receipt_reusable'])
     require(type(raw) is bytes and hashlib.sha256(raw).hexdigest()==c['receipt_verifier'],'controlled reusable bytes')
     def listing():
@@ -59,5 +63,5 @@ def acquire(adapter,intent,proofs,at):
         except (ValueError,TypeError,KeyError) as err:raise NativeConflict('native receipt conflict') from err
         matches.append(n)
     if len(matches)>1:raise NativeConflict('multiple original receipts')
-    require(adapter.stable(listing)==rows and adapter.head()==head and guard(adapter)==before,'controlled original ambiguity or drift')
+    require(adapter.stable(listing)==rows and adapter.head()==head and source_guard()==before,'controlled original ambiguity or drift')
     return matches[0] if matches else None

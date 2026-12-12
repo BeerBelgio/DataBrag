@@ -1,0 +1,33 @@
+name: Reconcile controlled release (MC01 pilot)
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: mc01-rb-pilot-storage
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.repository == 'BeerBelgio/mc01-rb-pilot-custody' && github.repository_id == vars.RB_CONTROL_REPOSITORY_ID && github.run_attempt == '1' && github.ref == 'refs/heads/main' && vars.MC01_RB_RECOVERY_ENABLED == '1' && (github.event_name == 'schedule' || github.actor_id == '310602177')
+    environment: mc01-rb-read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BeerBelgio/DataBrag
+          ref: '@EXACT_ACCEPTED_DATABRAG_CODE_SHA@'
+          persist-credentials: false
+      - name: Recover original evidence without a source writer
+        env:
+          MC01_RB_PILOT_GATE: ${{ vars.MC01_RB_PILOT_GATE }}
+          MC01_RB_PILOT_GATE_PIN: ${{ vars.MC01_RB_PILOT_GATE_PIN }}
+          MC01_RB_PILOT_BUNDLE: ${{ vars.MC01_RB_PILOT_BUNDLE }}
+          RB_SOURCE_READ_TOKEN: ${{ secrets.RB_SOURCE_READ_TOKEN }}
+          RB_READ_TOKEN: ${{ github.token }}
+          RB_STORAGE_TOKEN: ${{ github.token }}
+        run: python3 -B mc01_rb_pilot.py reconcile

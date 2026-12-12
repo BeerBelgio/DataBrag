@@ -6,6 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 from mc01_candidate import OWNER,SOURCES,checked,digest,native_id,oid,pin,require,utc,group
 from mc01_release_custody import TAG
+from mc01_rb_pilot_scope import source_locator,control_identity,require_seal
 
 SCHEMA='mc01-controlled-publication/2'
 AUTH='mc01-rb-owner-dispatch/1'
@@ -17,7 +18,7 @@ def request_key(r,draft):return group(r,'release-intent',draft)
 def auth_checked(a,ap,config,cp,at):
     checked(config,cp);checked(a,ap)
     require(config['schema']=='mc01-rb-isolated-config/1' and config['scope']=='ISOLATED_ONLY' and
-            config['repository'] in SOURCES and digest(config['boundary']) and digest(config['authority']) and
+            bool(source_locator(config)) and bool(control_identity(config)) and digest(config['boundary']) and digest(config['authority']) and
             digest(config['verifier']) and digest(config['scope_pin']) and digest(config['bootstrap_pin']) and digest(config['denied_pin']) and oid(config['workflow_sha']) and native_id(config['workflow_id']) and digest(config['dispatch_workflow_sha256']) and config['dispatch_branch']=='main' and oid(config['receipt_ref']) and digest(config['receipt_verifier']) and native_id(config['receipt_workflow']) and config['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml' and config['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml' and config['receipt_job']=='receipt / receipt' and
             type(config['executor']) is int and config['executor']>0 and config['executor']!=OWNER and
             utc(config['start'])<=utc(at)<utc(config['expires']),'isolated config')
@@ -39,15 +40,18 @@ def draft_checked(d,a):
     return pin([str(d['id']),d['tag_name'],d['target_commitish'],d.get('name'),d.get('body'),sorted((str(x['id']),x['name'],x['size'],x.get('digest'),x.get('label'),x.get('content_type')) for x in assets)])
 
 def validate(j):
-    require(set(j)=={'schema','intents','conflicts','alternatives'} and j['schema']==SCHEMA and set(j['conflicts'])<=set(j['intents']) and all(v=='NATIVE_ORIGIN_CONFLICT' for v in j['conflicts'].values()),'intent journal')
+    require(set(j) in ({'schema','intents','conflicts','alternatives'},{'schema','intents','conflicts','alternatives','pilot_seal'}) and j['schema']==SCHEMA and set(j['conflicts'])<=set(j['intents']) and all(v=='NATIVE_ORIGIN_CONFLICT' for v in j['conflicts'].values()),'intent journal')
     from mc01_rb_b2 import validate_alternatives
     validate_alternatives(j['alternatives'])
+    if 'pilot_seal' in j:
+        x=j['pilot_seal'];require(set(x)=={'schema','scope','repository','source','control_repository','config_pin','boundary'} and x['schema']=='mc01-rb-pilot-seal/1' and x['scope']=='NO_CREDIT' and native_id(x['repository']) and native_id(x['control_repository']) and digest(x['config_pin']) and digest(x['boundary']),'pilot seal shape')
     seen=set()
     for k,i in j['intents'].items():
         require(set(i)=={'origin','origin_pin','attempt','resolution'} and checked(i['origin'],i['origin_pin'])==i['origin'],'intent shape')
         o=i['origin'];a=o['authorization'];c=o['config']
         auth_checked(a,o['authorization_pin'],c,o['config_pin'],o['recorded_at'])
         require(a['operation']=='PUBLISH','origin operation')
+        if 'control_repository' in c:require_seal(j,c,o['config_pin'])
         require(k==request_key(a['repository'],a['draft']) and digest(o['draft_digest']) and ('draft_digest' not in a or a['draft_digest']==o['draft_digest']),'intent identity')
         t=(a['repository'],a['tag']);require(t not in seen,'intent tag reuse');seen.add(t)
         attempt=i['attempt'];resolution=i['resolution']
@@ -68,6 +72,7 @@ def validate(j):
 
 def preserve(old,new):
     validate(old);validate(new)
+    require(old.get('pilot_seal')==new.get('pilot_seal'),'pilot seal drift')
     require(all(new['conflicts'].get(k)==v for k,v in old['conflicts'].items()),'conflict archive drift')
     require(all(new['alternatives'].get(k)==v for k,v in old['alternatives'].items()),'alternative archive drift')
     for k,i in old['intents'].items():
@@ -141,11 +146,13 @@ def dispatch(storage,k,port,at):
     port is a deliberately injected test-only endpoint, no real GitHub writer.
     """
     from mc01_rb_state import read_rb,save_journal,require_sealed
+    from mc01_rb_pilot_storage import PilotStorage
+    if type(storage) is PilotStorage:storage.check_publish()
     local(storage);tip,files=storage.current();inner,_,j=read_rb(files);i=j['intents'][k]
     if i['attempt'] is not None or i['resolution'] is not None or k in j['conflicts']:return 'RECONCILE_ONLY'
     o=i['origin'];a=o['authorization'];c=o['config']
     auth_checked(a,o['authorization_pin'],c,o['config_pin'],at)
-    require_sealed(inner,c)
+    require_sealed(inner,c,j)
     from mc01_rb_b2 import no_overlap
     no_overlap(j,a['repository'])
     require(port.scope=='ISOLATED_ONLY' and port.control_ready(a['repository'],o['config_pin']) and draft_checked(port.draft(a['repository'],a['draft']),a)==o['draft_digest'],'draft changed before publish')

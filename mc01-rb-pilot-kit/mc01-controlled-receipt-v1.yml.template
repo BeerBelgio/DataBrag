@@ -18,4 +18,6 @@ jobs:
         env:
           RB_READ_TOKEN: ${{ github.token }}
           RB_EXPECTED_EXECUTOR_ID: ${{ vars.RB_PILOT_EXECUTOR_ID }}
+          RB_PILOT_SOURCE_CONFIG: ${{ vars.RB_PILOT_SOURCE_CONFIG }}
+          RB_PILOT_SOURCE_CONFIG_PIN: ${{ vars.RB_PILOT_SOURCE_CONFIG_PIN }}
         run: python3 -B mc01_rb_pilot.py receipt

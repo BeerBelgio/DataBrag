@@ -7,8 +7,9 @@ from mc01_candidate import SOURCES,checked,pin,require,utc,native_id
 from mc01_adapters import guard
 from mc01_prospective import release_coverage
 
-def observation(r,row):
-    require(r in SOURCES and native_id(str(row['id'])) and isinstance(row['tag_name'],str) and
+def observation(r,row,config=None):
+    from mc01_rb_pilot_scope import source_locator
+    require((r in SOURCES or (config is not None and config['repository']==r and bool(source_locator(config)))) and native_id(str(row['id'])) and isinstance(row['tag_name'],str) and
             0<len(row['tag_name'])<=1024 and row['draft'] is False and row['prerelease'] is False and row['published_at'],'alternative observation')
     utc(row['published_at'])
     return dict(repository=r,id=str(row['id']),tag=row['tag_name'],at=row['published_at'],
