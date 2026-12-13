@@ -1,0 +1,54 @@
+name: Final targeted closure source custody
+on:
+  push:
+    branches: ['echo/mc02-rev3-crosscheck-custody']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  export:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc02-rev3-crosscheck-custody' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: cfb6fc52b1cc23c1b703a90d40ab794e1811b1e3
+          path: rev3
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          path: seed
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BeerBelgio/mc01-rb-pilot-custody
+          ref: 4424c71b6d068de4fbd8187aca2bd582892c083c
+          path: m2
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Export only public exact source and fixture seed
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/exact"
+          for entry in "rev3 cfb6fc52b1cc23c1b703a90d40ab794e1811b1e3" "seed 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64" "m2 4424c71b6d068de4fbd8187aca2bd582892c083c"; do
+            read -r dir sha <<< "$entry"
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+          done
+          git -C rev3 archive --format=tar.gz --output="$RUNNER_TEMP/exact/rev3.tar.gz" HEAD
+          git -C seed show HEAD:snapshots/current.json > "$RUNNER_TEMP/exact/seed.json"
+          git -C m2 archive --format=tar.gz --output="$RUNNER_TEMP/exact/m2.tar.gz" HEAD
+          for pair in "C 494764f7f5192c935a4fc2ffcb110c18950c5c2f" "I 8a13735b051d354d0a775c5a624144a9cf87551d"; do
+            read -r name sha <<< "$pair"
+            git -C m2 archive --format=tar.gz --output="$RUNNER_TEMP/exact/$name.tar.gz" "$sha"
+          done
+          cd "$RUNNER_TEMP/exact"
+          sha256sum *.tar.gz seed.json > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-public-source-closure
+          path: ${{ runner.temp }}/exact/
+          retention-days: 7
+          if-no-files-found: error
