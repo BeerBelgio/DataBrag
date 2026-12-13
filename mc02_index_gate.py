@@ -17,15 +17,15 @@ def retained(lane,n):
     st=lane.get('index')
     if st is None:
         require(not rows,'INDEX row without admitted custody');return None
-    require(n==METRIC and set(st)=={'schema','epoch','producer','registry','admissions','closure','context','prior_inventory'}
-            and st['schema']=='mc02-index-custody/1' and all(digest(st[k]) for k in ('epoch','producer','registry','closure','context','prior_inventory')),'INDEX custody schema')
+    require(n==METRIC and set(st)=={'schema','epoch','producer','registry','admissions','closure','context','prior_inventory','boundary','authority'}
+            and st['schema']=='mc02-index-custody/1' and all(digest(st[k]) for k in ('epoch','producer','registry','closure','context','prior_inventory','boundary','authority')) and st['boundary']==lane['boundary'],'INDEX custody schema')
     a=st['admissions'];require(type(a) is list and set(rows)=={x['row']['native'] for x in a} and len(rows)==len(a),'INDEX archive binding')
     previous=None;reports=set();names=set()
     for i,x in enumerate(a,1):
         require(set(x)=={'entry','row','reservation','start','review','material','evidence','reports','decision','context'},'INDEX admitted record')
         entry=x['entry'];r=entry['receipt'];ev=entry['event'];q=x['row']
-        require(r['project']==PROJECT and r['kind']=='test' and r['epoch']==st['epoch'] and ev['sequence']==i and ev['previous']==previous and ev['receipt']==pin(r)
-                and ev['identity']==q['native']==q['group']==group(PROJECT,'test',r['native']) and rows[q['native']]==q and q['epoch']==st['epoch'] and q['verdict']=='ELIGIBLE','retained INDEX origin')
+        require(r['project']==PROJECT and r['kind']=='test' and r['epoch']==st['epoch'] and ev['stream']==pin(['MC02_PRODUCER_STREAM/1',PROJECT,'test',st['epoch'],PRODUCER,st['producer']]) and ev['sequence']==i and ev['previous']==previous and ev['receipt']==pin(r)
+                and ev['identity']==q['native']==q['group']==group(PROJECT,'test',r['native']) and rows[q['native']]==q and q['epoch']==st['epoch'] and q['boundary']==st['boundary'] and q['authority']==st['authority'] and q['verdict']=='ELIGIBLE','retained INDEX origin')
         require(all(digest(x[k]) for k in ('reservation','start','review','material','evidence','decision','context')) and x['evidence']==r['evidence'] and x['decision']==q['decision'],'retained proof binding')
         require(r['native'] not in names and type(x['reports']) is list and x['reports']==sorted(set(x['reports'])) and x['reports'] and all(digest(y) for y in x['reports']) and not reports.intersection(x['reports']),'retained duplicate')
         reports.update(x['reports']);names.add(r['native']);previous=pin(ev)
@@ -82,6 +82,11 @@ def admit_plan(n,previous,plan,b,bp,g,gp,at,context,catalog):
         reports=sorted(v['report'] for v in proof['legs'])
         accepted.append(dict(entry=deepcopy(entry),row=deepcopy(q),reservation=p['reservation'],start=p['start'],review=p['review'],material=pin(material),evidence=pin(proof),reports=reports,decision=p['decision'],context=tp))
         seen_native.add(r['native']);seen_reports.update(reports)
-    out=dict(schema='mc02-index-custody/1',epoch=t['epoch'],producer=t['producer'],registry=t['registry'],admissions=accepted,closure=t['closure'],context=tp,prior_inventory=t['initial'])
-    retained(dict(archive=rows,index=out),n)
+    out=dict(schema='mc02-index-custody/1',epoch=t['epoch'],producer=t['producer'],registry=t['registry'],admissions=accepted,closure=t['closure'],context=tp,prior_inventory=t['initial'],boundary=bp,authority=g['authority'])
+    retained(dict(archive=rows,index=out,boundary=bp),n)
+    # Identical closure and already retained entries must not generate a
+    # new checkpoint solely because the caller omits raw material on replay.
+    if old and not new and old['closure']==out['closure']:
+        require(old['authority']==out['authority'] and old['admissions']==out['admissions'],'replay custody drift')
+        return old
     return out

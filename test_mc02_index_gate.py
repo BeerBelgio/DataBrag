@@ -71,16 +71,31 @@ class Gate(unittest.TestCase):
             self.assertRaises(ValueError,run,p,t,c)
 class Integrated(unittest.TestCase):
     def test_real_integrated_writer_gate_hold_and_readback(self):
-        f=fixtures.Integrated('test_pilot_seal_not_admitted');f.setUp();self.addCleanup(f.doCleanups)
-        x=f.f.x;rb=f.f;catalog=x.f.catalog
-        # The fixture catalogue is the pinned FC08 project inventory. Use its
-        # actual list for the producer registry check; no extra campaign.
-        p,t,expected=make();self.assertEqual(sorted(v['id'] for v in catalog[0]),sorted(v['id'] for v in expected))
+        from unittest.mock import patch
+        f=fixtures.Integrated('test_pilot_seal_not_admitted')
+        # Extend ONLY synthetic fixture standing before creating its initial
+        # checkpoint, so the exact same plan is otherwise valid in both paths.
+        with patch('test_recovery_merges_boundary.EXP','2027-01-09T16:47:24Z'):f.setUp()
+        self.addCleanup(f.doCleanups);x=f.f.x;rb=f.f;catalog=x.f.catalog
+        p,t,expected=make('FAIL');self.assertEqual(sorted(v['id'] for v in catalog[0]),sorted(v['id'] for v in expected))
         kw=dict(candidate=rb.grant,candidate_pin=pin(rb.grant),boundaries={},standing=x.f.rules,signatures=lambda *_:None,workflow=x.f.workflow)
-        # Old fixture authority expires before the postseal test clock, so
-        # use its own historical clock only for the negative no-context gate.
-        from test_recovery_operational import LATER
-        h,o=cycle(f.s,x.f.seed,x.f.a,x.f.pin,x.f.peer.rest(),catalog,LATER,{}, {METRIC:p},**kw)
-        self.assertEqual(o[METRIC],'HOLD');self.assertEqual(split(f.s.read(h))[1]['metrics'][METRIC]['value'],33)
-        self.assertEqual(publish(f.s,f.o,h),f.s.head())
+        def run_cycle(at,plans,**extra):return cycle(f.s,x.f.seed,x.f.a,x.f.pin,x.f.peer.rest(),catalog,at,{},plans,**kw,**extra)
+        # Same valid plan must HOLD without external context, not because of
+        # a stale time or invalid fixture. Then permit the independently bound
+        # plan in the actual writer, including a conclusive FAIL.
+        h,o=run_cycle(NOW,{METRIC:p});self.assertEqual(o[METRIC],'HOLD');self.assertEqual(split(f.s.read(h))[1]['metrics'][METRIC]['value'],33)
+        cl=p['index']['closure'];cl['at']=NEXT;t['closure']=pin(cl);cv,_=p['coverage'][SCOPE];cv.update(at=NEXT,proof=t['closure']);p['coverage'][SCOPE]=(cv,pin(cv));t['coverage']=pin(cv)
+        h,o=run_cycle(NEXT,{METRIC:p},index_context=(t,pin(t)));self.assertEqual(o[METRIC],'QUALIFIED_ISOLATED')
+        readback=split(f.s.read(h));self.assertEqual(readback[1]['metrics'][METRIC]['value'],34)
+        lane=readback[5]['lanes'][METRIC];self.assertEqual(lane['index']['admissions'][0]['entry']['receipt']['outcome'],'FAIL')
+        public=publish(f.s,f.o,h);self.assertEqual(split(f.s.read(public))[5]['lanes'][METRIC],lane)
+        p['index']['new']={};t['sessions']={}
+        replay,_=run_cycle(NEXT,{METRIC:p},index_context=(t,pin(t)));self.assertEqual(replay,public)
+        fallback,_=run_cycle('2026-12-13T10:04:00Z',{});self.assertEqual(split(f.s.read(fallback))[5]['lanes'][METRIC],lane)
+        c=RecoveryCodec();payload=c.unseal(f.s.read(fallback)[STATE]);payload['mc02']['lanes'][METRIC].pop('index')
+        self.assertRaises(ValueError,split,{STATE:c.seal(payload),SNAPSHOT:f.s.read(fallback)[SNAPSHOT]})
+    def test_exact_replay_is_noop(self):
+        p,t,c=make();l=run(p,t,c);p['index']['new']={};t['sessions']={}
+        self.assertEqual(run(p,t,c,l),l)
+        bad=deepcopy(l);bad['index']['boundary']=D('e');self.assertRaises(ValueError,credits,bad,METRIC)
 if __name__=='__main__':unittest.main()
