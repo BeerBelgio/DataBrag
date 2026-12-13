@@ -112,4 +112,30 @@ def native_probe():
     a=Adapter(rest,'1427040556',LOCATORS['1427040556'],max_pages=4)
     n=observe(a,'48826772213','19a128f98a9beef99e4c721a3093210ae9edca73',ACTION)
     print('MC02_NATIVE_PAGES_RESULT '+json.dumps(dict(status='PASS',scope='OBSERVATION_ONLY',repository=n['repository'],run=n['run'],job=n['job'],deployment_type='GIT_SHA' if oid(n['deployment']) else 'NUMERIC',proof=pin(n),requests=rest.requests,production_credits=0),sort_keys=True),flush=True)
+    # Targeted composition of already accepted producer + new Pages path,
+    # one source only. Historical pilot explicitly not a prospective event.
+    from pathlib import Path
+    from mc01_commits_dynamic import DynamicRest,BoundAdapter,Receipts,providers,x2_trust
+    from mc01_crossrepo import acquire_crossrepo_pr
+    from recovery_workflow import preserved_receipt
+    r=n['repository'];c=json.loads(Path(__file__).with_name('MC01-X2-source-pins.json').read_text());s=c['sources'][r]
+    require(n['head']==s['merge'],'accepted pilot head')
+    t=x2_trust();v=t['sources'][r];calls=[]
+    def original(ad,job,label):
+        require(ad.repo==r and job==s['job'] and label=='MC01_CROSS_REPO_RECEIPT' and not calls,'exact original receipt')
+        raw=preserved_receipt(ad,job,label);require(raw==c['receipts'][r],'accepted original changed')
+        calls.append(job);return raw
+    dr=DynamicRest(t,pin(t),api_version='2022-11-28',live=True,token=lambda:os.environ['GH_TOKEN'])
+    a=BoundAdapter(dr,r);graph=acquire_graph(a,s['base'],expected_tip=s['merge'])
+    bp=pin(['MC02_TEST_ONLY_NOT_HISTORY_CERTIFICATE',r,s['base']]);root=pin(['MC02_COUNTERFACTUAL_NO_AUTHORITY',bp])
+    at='2026-12-12T18:00:00Z';start='2026-12-11T00:00:00Z';expires='2026-12-13T00:00:00Z'
+    e=dict(schema='MC01-ATTRIBUTION-CANDIDATE/1',repository=r,operations=['commit'],policy=v['policy'],verifier=v['verifier'],authority=root,boundary=bp,start=start,expires=expires)
+    capture=Receipts(original);pr=providers(dr,{r:(e,pin(e))},capture)[r]
+    with dr.binding(r,s['pr'],s['base'],s['head'],s['merge']):
+        _,o=acquire_crossrepo_pr(a,graph,s['pr'],pr,e,pin(e),at)
+    p=provenance(graph,o,pin(o),n['head'])
+    grant=dict(schema='mc02-pages-grant/1',scope='ISOLATED_ONLY',repository=r,boundary=bp,authority=root,action=ACTION,start=start,expires=expires)
+    row=qualify(n,pin(n),p,pin(p),grant,pin(grant),bp,at)
+    require(row['group']==group(r,'run',s['merge']) and row['verdict']=='ELIGIBLE' and p['role']=='OWNER' and len(calls)==1,'native provenance composition')
+    print('MC02_NATIVE_PROVENANCE_RESULT '+json.dumps(dict(status='PASS',scope='COUNTERFACTUAL_ONLY_NO_CREDIT',repository=r,head=n['head'],run=n['run'],group=row['group'],origin=p['origin'],role=p['role'],pages_requests=rest.requests,provenance_requests=dr.requests,original_log_reads=2,production_credits=0,commits_credit_dependency=False,historical_disjunction='NOT_PROVEN'),sort_keys=True),flush=True)
 if __name__=='__main__':native_probe()

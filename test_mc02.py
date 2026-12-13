@@ -61,6 +61,31 @@ class Receipts(unittest.TestCase):
         j=Journal(':memory:');self.addCleanup(j.close)
         r=observed('revision');bp=pin(make_boundary('REVISIONS'));d,dp=decide(r,bp,anchor=dict(repository=R,head=H))
         self.assertRaises(ValueError,journal_retain,j,r,pin(r),d,dp,bp,AUTH,AFTER)
+    def test_material_bytes_and_journal_archive_roundtrip(self):
+        from mc02_receipts import check_material,qualify_material,CHANNEL
+        from adapters import Adapter
+        from test_recovery_operational import Sources
+        from mc01_adapters import LOCATORS
+        from private_archive import export_private,restore_private,sha
+        import hashlib
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t);artifact=p/'artifact';log=p/'log'
+            with log.open('wb') as stream:
+                r=capture(spec('build'),artifact,PROOF,p,[sys.executable,'-c','from pathlib import Path; Path('+repr(str(artifact))+').write_text("delivered"); print("PASS")'],stdout=stream)
+            m=check_material(r,pin(r),artifact,log);mp=pin(m)
+            # A distinct independently supplied decision binds those exact bytes.
+            b=make_boundary('BUILDS');bp=pin(b);d,_=decide(r,bp,anchor=dict(repository=R,head=H));d['evidence']=mp;dp=pin(d)
+            at='2099-12-31T23:59:59Z'
+            self.assertEqual(qualify_material(r,pin(r),m,mp,d,dp,bp,AUTH,at)['verdict'],'ELIGIBLE')
+            j=Journal(':memory:');self.addCleanup(j.close);peer=Sources();a=Adapter(peer.rest(),R,LOCATORS[R]);j.sync(a,'commit',AT,full=True)
+            q=journal_retain(j,r,pin(r),d,dp,bp,AUTH,at)
+            first=j.snapshot();self.assertEqual(journal_retain(j,r,pin(r),d,dp,bp,AUTH,at),q);self.assertEqual(j.snapshot(),first)
+            data,manifest=export_private(j,confirm_private=True)
+            restored=restore_private(data,manifest,trusted_manifest_sha256=sha(manifest));self.addCleanup(restored.close)
+            self.assertEqual(restored.evidence(R,'commit',H,CHANNEL),j.evidence(R,'commit',H,CHANNEL))
+            self.assertEqual(len(restored.evidence(R,'commit',H,CHANNEL)),1)
+            bad=dict(d,anchor=dict(repository=R,head='a'*40));self.assertRaises(ValueError,journal_retain,j,r,pin(r),bad,pin(bad),bp,AUTH,at)
+            artifact.write_text('mutated');self.assertRaises(ValueError,check_material,r,pin(r),artifact,log)
 class Pages(unittest.TestCase):
     def test_native_sha_deployment_and_negatives(self):
         log=("Download action repository 'actions/deploy-pages@v5' (SHA:"+ACTION+")\n"+'"artifact_id": 456,\n"pages_build_version": "'+H+'",\nCreated deployment for '+H+', ID: '+H+'\nReported success!\n').encode()
@@ -104,6 +129,12 @@ class Transaction(unittest.TestCase):
         self.assertEqual(self.run_cycle(AFTER,plans)[0],public)
         self.assertEqual(self.run_cycle(AFTER,{})[0],public)
         self.assertEqual(read(self.s.read(public))[1]['metrics']['COMMITS']['value'],1370)
+        # Later qualified evidence independently releases the REVISIONS HOLD.
+        later='2026-12-10T03:00:00Z'
+        rev=make_plan('REVISIONS',rows['REVISIONS'],later,self.heads(),bs['REVISIONS'])
+        h,o=self.run_cycle(later,{'REVISIONS':rev});self.assertEqual(o,{'REVISIONS':'QUALIFIED_ISOLATED'})
+        d=read(self.s.read(h))[1]['metrics'];self.assertEqual([d[n]['value'] for n in LANES],[202,28,34]);self.assertEqual(d['MERGES']['value'],120)
+        final=publish(self.s,self.o,h);self.assertEqual(self.run_cycle(later,{'REVISIONS':rev})[0],final)
     def test_overlap_and_missing_scope_hold(self):
         heads=self.heads();b=make_boundary('REVISIONS');r=observed('revision')
         b['transition']=[group(r['project'],r['kind'],r['native'])]

@@ -12,15 +12,18 @@ from evidence import Journal
 SCHEMA='mc02-local-receipt/1'
 KINDS={'build':'BUILDS','revision':'REVISIONS','test':'TEST SESSIONS'}
 CHANNEL='mc02_local_receipt/v1'
-ID=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}')
+ID=re.compile(r'[a-z0-9][a-z0-9._-]{0,79}')
 ROLES={'OWNER','OWNER_DELEGATED'}
 def ident(v):return isinstance(v,str) and ID.fullmatch(v) is not None
 def now():return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z')
 def file_hash(p):
     p=Path(p);require(p.is_file() and not p.is_symlink(),'regular artifact file required')
     h=hashlib.sha256()
-    with p.open('rb') as f:
+    with os.fdopen(os.open(p,os.O_RDONLY|os.O_NOFOLLOW),'rb') as f:
+        a=os.fstat(f.fileno());require(stat.S_ISREG(a.st_mode),'regular file')
         for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+        z=os.fstat(f.fileno())
+        require((a.st_dev,a.st_ino,a.st_size,a.st_mtime_ns,a.st_ctime_ns)==(z.st_dev,z.st_ino,z.st_size,z.st_mtime_ns,z.st_ctime_ns),'artifact changed during hashing')
     return h.hexdigest()
 def receipt(spec,artifact,evidence,before,start,end,outcome,environment):
     r=dict(spec,schema=SCHEMA,artifact=artifact,evidence=evidence,before=before,started_at=start,completed_at=end,outcome=outcome,environment=environment)
@@ -67,6 +70,24 @@ def qualify(r,rp,d,dp,bp,authority,at):
         if r['kind']=='test':require(r['outcome'] in ('PASS','FAIL'),'session requires conclusive result')
     f=fact(r['project'],r['kind'],r['native'],g,rp,'candidate' if d['verdict']=='ELIGIBLE' else 'support')
     return dict(metric=KINDS[r['kind']],scope='local:'+r['project'],kind=r['kind'],group=g,native=identity(r),fact=pin(f),decision=dp,verdict=d['verdict'],boundary=bp,authority=authority,epoch=r['epoch'])
+def check_material(r,rp,artifact,log,*,before=None):
+    """Verify actual files in existing private evidence custody. This proves
+    their bytes, not the actor, grant, historical disjunction or session scope.
+    A trusted verifier still has to issue the independent decision.
+    """
+    r=validate(checked(r,rp))
+    require(digest(r['artifact']) and file_hash(artifact)==r['artifact'] and file_hash(log)==r['evidence'],'private evidence byte drift')
+    if r['kind']=='revision':
+        require(before is not None and digest(r['before']) and file_hash(before)==r['before'],'revision original missing or changed')
+    else:require(before is None,'unexpected original artifact')
+    return dict(schema='mc02-local-material/1',receipt=rp,artifact=r['artifact'],evidence=r['evidence'],before=r['before'],status='BYTES_VERIFIED_ONLY')
+
+def qualify_material(r,rp,material,mp,d,dp,bp,authority,at):
+    m=checked(material,mp);r=validate(checked(r,rp));d=checked(d,dp)
+    require(m==dict(schema='mc02-local-material/1',receipt=rp,artifact=r['artifact'],evidence=r['evidence'],before=r['before'],status='BYTES_VERIFIED_ONLY')
+            and d['evidence']==mp,'verification binding')
+    return qualify(r,rp,d,dp,bp,authority,at)
+
 def journal_retain(j,r,rp,d,dp,bp,authority,at):
     """Use existing Journal evidence channel and real observed Git anchor.
     Never fabricate a numeric repo for a local project. No schema migration.
@@ -75,14 +96,13 @@ def journal_retain(j,r,rp,d,dp,bp,authority,at):
     """
     q=qualify(r,rp,d,dp,bp,authority,at);a=d['anchor']
     require(type(j) is Journal and a is not None,'existing Journal anchor required')
-    require(j.checkpoint(a['repository'],'commit') is not None and any(x['rid']==a['head'] for x in j.rows(a['repository'],'commit')),'unobserved Journal anchor')
     record=dict(receipt=rp,decision=dp,identity=q['native'],fact=q['fact'])
     with j.tx():
-        rows=j.evidence(a['repository'],'commit',a['head'],CHANNEL)
-        for old in rows:
+        require(j.checkpoint(a['repository'],'commit') is not None and any(x['rid']==a['head'] and x['state']=='PRESENT' for x in j.rows(a['repository'],'commit')),'unobserved Journal anchor')
+        for old in j.db.execute('SELECT repo,kind,rid,record FROM evidence_log WHERE channel=?',(CHANNEL,)):
             v=json.loads(old['record'])
             if v['identity']==q['native']:
-                require(v==record,'conflicting receipt identity');return q
+                require(v==record and tuple(old)[:3]==(a['repository'],'commit',a['head']),'conflicting receipt identity');return q
         j.append_evidence(a['repository'],'commit',a['head'],CHANNEL,at,record)
     return q
 
@@ -96,15 +116,16 @@ def capture(spec,artifact,toolchain,outdir,argv,*,stdout=None):
     """
     require(set(spec)=={'project','kind','native','epoch','mandate','role','source'} and argv and digest(toolchain),'capture inputs')
     env=dict(os=platform.system(),arch=platform.machine(),toolchain=toolchain)
-    start=now();before=file_hash(artifact) if spec['kind']=='revision' else None
-    tested=file_hash(artifact) if spec['kind']=='test' else None
-    receipt(spec,tested,'0'*64,before,start,start,'INCONCLUSIVE',env)
+    start=now()
+    receipt(spec,None,'0'*64,None,start,start,'INCONCLUSIVE',env)
     root=Path(outdir);require(root.is_dir() and not root.is_symlink() and stat.S_IMODE(root.stat().st_mode)&0o077==0,'existing private evidence directory required (0700)')
     key=group(spec['project'],spec['kind'],spec['native'])
     target=root/(key+'.json');pending=root/(key+'.pending')
     if target.exists():
         r=validate(load(target));require(all(r[k]==v for k,v in spec.items()) and r['environment']==env,'receipt identity conflict')
         return r
+    before=file_hash(artifact) if spec['kind']=='revision' else None
+    tested=file_hash(artifact) if spec['kind']=='test' else None
     atomic_write(pending,encode(dict(identity=key,spec=pin(spec),started_at=start)))
     h=hashlib.sha256()
     with subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc:
@@ -117,7 +138,11 @@ def capture(spec,artifact,toolchain,outdir,argv,*,stdout=None):
     if spec['kind']=='test' and artifact_sha!=tested:outcome='INCONCLUSIVE'
     r=receipt(spec,artifact_sha,h.hexdigest(),before,start,now(),outcome,env)
     # A complete immutable receipt is written before clearing the reservation.
-    atomic_write(target,encode(r));pending.unlink()
+    tmp=root/(key+'.complete')
+    atomic_write(tmp,encode(r))
+    # Atomic no-overwrite publication; a crash before this leaves only
+    # a reservation/staged file, never a partial finalized receipt.
+    os.link(tmp,target,follow_symlinks=False);tmp.unlink();pending.unlink()
     return r
 
 def main():
