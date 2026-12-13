@@ -1,0 +1,40 @@
+name: MC01 authentic zero observation (read only)
+on:
+  push:
+    branches: ['echo/mc01-commits-zero-observation']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  observe:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc01-commits-zero-observation' && github.event_name == 'push' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BeerBelgio/Digital-EcoSystem
+          ref: d12445ce32667287a1808c1ff6598613fa6bceb5
+          path: .mc01-des
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fresh complete observation without private authority
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_DES_DIRECTORY: .mc01-des
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .mc01-des rev-parse HEAD)" = d12445ce32667287a1808c1ff6598613fa6bceb5
+          python3 -B mc01_zero_observation.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mc01-zero-observation-minimized
+          path: ${{ runner.temp }}/mc01-zero-observation/
+          if-no-files-found: error
+          retention-days: 7
