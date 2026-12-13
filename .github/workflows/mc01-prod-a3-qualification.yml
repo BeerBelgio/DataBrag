@@ -1,0 +1,49 @@
+name: MC01 PROD-A3 isolated integration qualification
+on:
+  push:
+    branches: ['echo/mc01-prod-a3']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mc01-prod-a3-isolated
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc01-prod-a3' && github.event_name == 'push' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          path: .mc01-seed
+          persist-credentials: false
+      - name: Native read-only run identity and exact public seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .mc01-seed rev-parse HEAD)" = 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          test "$(git -C .mc01-seed rev-parse HEAD^{tree})" = c3cb128b17044eaa07874ea02782e7c0f986bbf0
+          printf '%s  %s\n' c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079 .mc01-seed/snapshots/current.json | sha256sum -c -
+          gh api --method GET "repos/BeerBelgio/DataBrag/actions/runs/$GITHUB_RUN_ID" | jq -e --arg sha "$GITHUB_SHA" --argjson id "$GITHUB_RUN_ID" '.id == $id and .repository.id == 1471968926 and .head_repository.id == 1471968926 and .head_sha == $sha and .head_branch == "echo/mc01-prod-a3" and .event == "push" and .run_attempt == 1 and .path == ".github/workflows/mc01-prod-a3-qualification.yml"'
+          echo A3_NATIVE_ISOLATED_IDENTITY_PASS
+      - name: Exact A2 runtime and targeted A3 integration regressions
+        env:
+          PYTHONPATH: ${{ github.workspace }}/mc01-i4-kit/tests
+          RECOVERY_SEED_FILE: ${{ github.workspace }}/.mc01-seed/snapshots/current.json
+        run: |
+          set -euo pipefail
+          unset GH_TOKEN GITHUB_TOKEN MC01_CONTROL_READ_TOKEN
+          export GIT_ALLOW_PROTOCOL=file
+          sha256sum -c SHA256SUMS.txt
+          test "$(git hash-object mc01_prod_runtime.py)" = 9e0cb146a75a98c73df02a08300f015ca9a4e23b
+          test "$(git hash-object mc01_prod_a.py)" = 45bd947363865eb1b95761a4c518b1328ff85a7e
+          python3 -B -m unittest -v test_mc01_prod_runtime test_mc01_prod_a3.LegacyRelay.test_notice_no_control test_mc01_prod_a3.Segments test_mc01_prod_a3.Wiring
+          echo A3_HOSTED_TESTS_PASS
