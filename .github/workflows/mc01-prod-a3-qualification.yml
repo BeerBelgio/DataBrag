@@ -42,6 +42,7 @@ jobs:
           set -euo pipefail
           unset GH_TOKEN GITHUB_TOKEN MC01_CONTROL_READ_TOKEN
           export GIT_ALLOW_PROTOCOL=file
+          sha256sum -c SHA256SUMS.txt
           test "$(git hash-object mc01_prod_runtime.py)" = 9e0cb146a75a98c73df02a08300f015ca9a4e23b
           test "$(git hash-object mc01_prod_a.py)" = 45bd947363865eb1b95761a4c518b1328ff85a7e
           python3 -B -m unittest -v test_mc01_prod_runtime test_mc01_prod_a3.LegacyRelay.test_notice_no_control test_mc01_prod_a3.Segments test_mc01_prod_a3.Wiring
