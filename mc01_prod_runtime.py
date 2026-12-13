@@ -328,8 +328,9 @@ def hosted(event,e):
             if args[0]=='push':require(len(args)==4 and args[1]=='--porcelain' and args[2]==url and re.fullmatch(r'[a-f0-9]{40}:refs/heads/(storage|snapshot-output)',args[3]),'remote push allowlist')
             return git(cwd,*args,data=data)
         class Services:
-            storage=Port(GitFiles(work,url,writer_git,STORAGE,(STATE,SNAPSHOT)),guard,remote=True)
-            output=Port(GitFiles(work,url,writer_git,OUTPUT,(SNAPSHOT,)),guard,remote=True)
+            def __init__(self):
+                self.storage=Port(GitFiles(work,url,writer_git,STORAGE,(STATE,SNAPSHOT)),guard,remote=True)
+                self.output=Port(GitFiles(work,url,writer_git,OUTPUT,(SNAPSHOT,)),guard,remote=True)
             def run(self):return get_json(runpath,token)
             def workflow_bytes(self):return wf
             def guard(self):guard()
