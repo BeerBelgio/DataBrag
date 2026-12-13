@@ -11,6 +11,7 @@ from recovery_intake import publish_successor
 from des_snapshot import metric
 from mc02_pages import PAGES
 from mc02_receipts import KINDS, ident
+from mc02_index_gate import admit_plan, retained
 
 KEY='mc02'
 LANES=('BUILDS','REVISIONS','TEST SESSIONS')
@@ -33,6 +34,7 @@ def credits(lane,n):
         used[k]=True
     require(set(lane['chosen'])=={r['group'] for r in archive.values() if r['verdict']=='ELIGIBLE'},'uncredited eligible group')
     require(not any(r['verdict']=='REVIEW' for r in archive.values()),'unresolved archived row')
+    retained(lane,n)
     return {g:dict(fact=archive[k]['fact'],decision=archive[k]['decision'],native=k) for g,k in lane['chosen'].items()}
 def read(files):
     c=RecoveryCodec();payload=c.unseal(files[STATE]);ext=payload.pop(KEY,empty())
@@ -40,7 +42,7 @@ def read(files):
     core,orig,legacy,doc,p,_,custody=read_activation(inner)
     require(set(ext)=={'schema','lanes'} and ext['schema']=='mc02-recovery/1' and set(ext['lanes'])==set(LANES),'MC02 state schema')
     for n,lane in ext['lanes'].items():
-        require(set(lane)=={'boundary','archive','chosen'} and credits(lane,n)==core['credits'][n],'MC02 credit binding')
+        require(set(lane) in ({'boundary','archive','chosen'},{'boundary','archive','chosen','index'}) and credits(lane,n)==core['credits'][n],'MC02 credit binding')
         m=doc['metrics'][n];count=len(lane['chosen'])
         require(m['baseline']['value']==BASE[n] and m['value']==BASE[n]+count and (m['mode']=='BASELINE_DELTA' and m['delta']==count and lane['boundary'] is not None or m['mode']=='BASELINE_ONLY' and m['delta'] is None and not count and lane['boundary'] is None),'MC02 baseline binding')
     return core,doc,legacy,p,custody,ext,inner
@@ -57,7 +59,7 @@ def boundary(b,bp,n):
             from mc01_candidate import oid
             require(scope.startswith('pages:') and oid(anchor),'Pages frontier')
     return b,set.union(*sets)
-def project(n,previous,plan,at,heads):
+def project(n,previous,plan,at,heads,*,index_context=None,catalog=None):
     """All-or-HOLD lane. Coverage is an independently pinned positive assertion
     for the complete *controlled* prospective domain, not a local listing.
     Old observations/decisions and chosen proof never disappear or rebind.
@@ -83,7 +85,10 @@ def project(n,previous,plan,at,heads):
     chosen=deepcopy(previous['chosen']);archive=deepcopy(rows)
     for k,r in sorted(archive.items()):
         if r['verdict']=='ELIGIBLE':chosen.setdefault(r['group'],k)
-    out=dict(boundary=bp,archive=archive,chosen=chosen);credits(out,n);return out
+    out=dict(boundary=bp,archive=archive,chosen=chosen)
+    index=admit_plan(n,previous,plan,b,bp,g,gp,at,index_context,catalog)
+    if index is not None:out['index']=index
+    credits(out,n);return out
 def overlay(old,prepared,plans,at):
     c=RecoveryCodec();prior,old_doc,_,p,custody,ext,inner=read(old)
     # Reuse actual legacy prepare and the accepted MC01 forward reader/overlay.

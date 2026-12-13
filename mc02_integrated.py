@@ -32,7 +32,7 @@ class Stage:
         require(not self.saved and tip==self.tip,'multiple staging writes');self.saved=True;self.files=files;return self.tip
     def read(self,tip):require(tip==self.tip,'staging read');return self.files
     def head(self):return self.tip
-def cycle(storage,seed,authority,ap,transport,catalog,at,mc01_plans,mc02_plans,*,candidate,candidate_pin,boundaries,standing,signatures,workflow,receipt_capture=None,release_update=None):
+def cycle(storage,seed,authority,ap,transport,catalog,at,mc01_plans,mc02_plans,*,candidate,candidate_pin,boundaries,standing,signatures,workflow,receipt_capture=None,release_update=None,index_context=None):
     local(storage,'refs/heads/mc02-integrated');tip,old=storage.current();require(tip is not None,'initial checkpoint required')
     c=RecoveryCodec();prior,old_doc,_,_,custody,ext,i,r,j=split(old)
     if release_update is not None:
@@ -61,7 +61,7 @@ def cycle(storage,seed,authority,ap,transport,catalog,at,mc01_plans,mc02_plans,*
         if n not in mc02_plans:continue
         try:
             p=mc02_plans[n](deepcopy(core),deepcopy(doc)) if callable(mc02_plans[n]) else mc02_plans[n]
-            lane=project(n,ext['lanes'][n],p,at,heads);cr=credits(lane,n)
+            lane=project(n,ext['lanes'][n],p,at,heads,index_context=index_context,catalog=catalog[0]);cr=credits(lane,n)
             m=metric(BASE[n]+len(cr),'BASELINE_DELTA',doc['metrics'][n]['basis'],[lane['boundary'],sorted(cr)],baseline=doc['metrics'][n]['baseline'],delta=len(cr))
             require(m==old_doc['metrics'][n] or utc(at)>utc(old_doc['cutoff']),'stale snapshot')
             core['credits'][n]=cr;new['metrics'][n]=m;ext['lanes'][n]=lane;outcomes[n]='QUALIFIED_ISOLATED'
