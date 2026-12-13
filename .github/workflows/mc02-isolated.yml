@@ -1,0 +1,34 @@
+name: MC02 coordinated candidate qualification
+on:
+  push:
+    branches: ['echo/mc02-remaining-counters']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc02-remaining-counters' && github.event_name == 'push' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          path: .mc02-seed
+          persist-credentials: false
+      - name: Shared local receipt, Pages, Recovery transaction
+        env:
+          RECOVERY_SEED_FILE: .mc02-seed/snapshots/current.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .mc02-seed rev-parse HEAD)" = 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64
+          python3 -B -m unittest -v test_mc02
+      - name: Actual native Pages observation, no credit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B mc02_pages.py
