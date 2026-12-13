@@ -28,4 +28,4 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git hash-object mc02_index_admission.py)" = 0aaf9c85cad60f8dceea2a2b6c201922317f5bfe
-          python3 -B -m unittest -v test_mc02_index_gate.Integrated
+          python3 -B -m unittest -v test_mc02_index_gate.ScopeIsolation

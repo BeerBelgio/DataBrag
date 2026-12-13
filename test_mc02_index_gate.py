@@ -98,4 +98,18 @@ class Integrated(unittest.TestCase):
         p,t,c=make();l=run(p,t,c);p['index']['new']={};t['sessions']={}
         self.assertEqual(run(p,t,c,l),l)
         bad=deepcopy(l);bad['index']['boundary']=D('e');self.assertRaises(ValueError,credits,bad,METRIC)
+class ScopeIsolation(unittest.TestCase):
+    def test_generic_and_alias_scope_cannot_bypass(self):
+        # Entirely coherent generic plan (including its self-pinned coverage)
+        # cannot project under a renamed/unregistered or other project scope.
+        import test_mc02 as m2
+        for scope in ('local:index_html','local:bridge'):
+            b=dict(schema='mc02-boundary/1',metric=METRIC,scopes={scope:D('a')},represented=[],review=[],transition=[],historical_proof=D('b'));bp=pin(b)
+            g=dict(schema='mc02-grant/1',scope='ISOLATED_ONLY',metric=METRIC,boundary=bp,authority=D('c'),start=AT,expires=EXPIRES);gp=pin(g)
+            k=group(scope[6:],'test','alias-1')
+            row=dict(metric=METRIC,scope=scope,kind='test',group=k,native=k,fact=D('d'),decision=D('e'),verdict='ELIGIBLE',boundary=bp,authority=g['authority'],epoch=D('a'))
+            cv=dict(schema='mc02-coverage/1',metric=METRIC,scope=scope,boundary=bp,authority=g['authority'],anchor=D('a'),head=None,at=NOW,complete=True,inventory=[pin(row)],proof=D('f'))
+            plan=dict(boundary=(b,bp),grant=(g,gp),rows={k:row},coverage={scope:(cv,pin(cv))})
+            self.assertRaisesRegex(ValueError,'unenrolled TEST SESSIONS producer scope',project,METRIC,empty()['lanes'][METRIC],plan,NOW,{})
+        p,t,c=make(zero=True);self.assertEqual(credits(run(p,t,c),METRIC),{})
 if __name__=='__main__':unittest.main()

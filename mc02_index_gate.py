@@ -35,6 +35,11 @@ def admit_plan(n,previous,plan,b,bp,g,gp,at,context,catalog):
     # Cannot bypass with an empty inventory, a generic producer row, or a
     # different kind. Separate INDEX build/revision adapters are not enrolled.
     old=retained(previous,n);rows={k:r for k,r in plan['rows'].items() if r['scope']==SCOPE}
+    # This candidate has exactly one supported TEST SESSIONS producer.
+    # A generic or renamed project scope must not be a back door around the
+    # native admission. Expand only with independently qualified adapters.
+    if n==METRIC:
+        require(set(b['scopes'])=={SCOPE},'unenrolled TEST SESSIONS producer scope')
     if SCOPE not in b['scopes']:
         require(not rows and old is None,'INDEX scope dropped');return None
     require(n==METRIC and context is not None and catalog is not None,'INDEX producer authority and material mandatory')
