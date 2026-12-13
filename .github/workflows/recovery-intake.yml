@@ -12,12 +12,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   intake:
-    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (vars.RECOVERY_MODE == 'shadow' || vars.RECOVERY_MODE == 'live') && vars.RECOVERY_DB_HEAD == github.sha
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.RECOVERY_MODE == 'live' && vars.RECOVERY_RUNTIME_VERSION == 'MC01-PROD-A2' && vars.RECOVERY_DB_HEAD == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     environment: recovery-databrag
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -45,7 +46,15 @@ jobs:
           RECOVERY_STANDING_SHA256: ${{ vars.RECOVERY_STANDING_SHA256 }}
           RECOVERY_WORKFLOW_EVIDENCE: ${{ vars.RECOVERY_WORKFLOW_EVIDENCE }}
           RECOVERY_DES_DIRECTORY: .recovery-des
-        run: python3 -B recovery_intake.py
+          RECOVERY_RUNTIME_ENVIRONMENT: recovery-databrag
+          RECOVERY_RUNTIME_WORKFLOW_SHA256: ${{ vars.RECOVERY_RUNTIME_WORKFLOW_SHA256 }}
+          MC01_RUNTIME_CONTROL_SHA256: ${{ vars.MC01_RUNTIME_CONTROL_SHA256 }}
+          MC01_CONTROL_READ_TOKEN: ${{ secrets.MC01_CONTROL_READ_TOKEN }}
+          MC01_RUNTIME_MATERIAL_B64_1: ${{ secrets.MC01_RUNTIME_MATERIAL_B64_1 }}
+          MC01_RUNTIME_MATERIAL_B64_2: ${{ secrets.MC01_RUNTIME_MATERIAL_B64_2 }}
+          MC01_RUNTIME_MATERIAL_B64_3: ${{ secrets.MC01_RUNTIME_MATERIAL_B64_3 }}
+          MC01_RUNTIME_MATERIAL_B64_4: ${{ secrets.MC01_RUNTIME_MATERIAL_B64_4 }}
+        run: python3 -B mc01_prod_runtime.py
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         id: app
         if: steps.state.outputs.notify == 'yes'
