@@ -4,7 +4,7 @@ from copy import deepcopy
 from urllib.parse import quote
 from mc01_candidate import OWNER,checked,require,oid,native_id,pin,utc
 from mc01_adapters import LOCATORS
-from mc01_rb_intents import TAG,draft_checked,request_key
+from mc01_rb_intents import TAG,draft_checked,request_key,milestone_config,initial_prerelease,MILESTONE_AUTH,MILESTONE_RECEIPT
 from mc01_rb_pilot_scope import source_locator,control_identity
 
 class Api:
@@ -41,8 +41,9 @@ class Api:
 
 class Source:
     def __init__(self,api,repo,config=None):
-        require(repo in LOCATORS,'registered production source')
         self.config=config or dict(repository=repo);require(self.config['repository']==repo,'source config')
+        from mc01_milestones import REGISTRY
+        require(repo in (REGISTRY if milestone_config(self.config) else LOCATORS),'registered production source')
         self.locator=source_locator(self.config);self.api=api;self.repo=repo;self.base='/repos/'+self.locator
     def get(self,path,**kw):return self.api.request('GET',self.base+path,**kw)[0]
     def guard(self):
@@ -84,33 +85,35 @@ class Source:
         return target
     def _draft(self,d):
         require(native_id(d),'draft ID')
-        x=self.get('/releases/'+d);require(str(x['id'])==d and x['draft'] is True and x['prerelease'] is False and x['published_at'] is None,'not stable draft')
+        x=self.get('/releases/'+d);require(str(x['id'])==d and x['draft'] is True and (type(x['prerelease']) is bool if milestone_config(self.config) else x['prerelease'] is False) and x['published_at'] is None,'not stable draft')
         tag=x['tag_name'];target=self.target(tag,x['target_commitish'])
         assets=self.pages('/releases/'+d+'/assets')
         require(all(a['state']=='uploaded' and isinstance(a.get('digest'),str) and re.fullmatch(r'sha256:[a-f0-9]{64}',a['digest']) for a in assets),'asset bytes not bound')
         require(all(str(y['id'])==d or y['tag_name']!=tag for y in self.pages('/releases')),'tag reserved by another release')
-        return dict(id=x['id'],tag_name=tag,target_commitish=target,raw_target=x['target_commitish'],draft=True,prerelease=False,published_at=None,
+        return dict(id=x['id'],tag_name=tag,target_commitish=target,raw_target=x['target_commitish'],draft=True,prerelease=x['prerelease'],published_at=None,
                     name=x['name'],body=x['body'],assets=[{k:a.get(k) for k in ('id','name','size','digest','state','label','content_type')} for a in sorted(assets,key=lambda a:a['id'])])
     def draft(self,d):
         self.guard();a=self._draft(d);b=self._draft(d);require(a==b and self.guard(),'draft drift');return a
     def published_digest(self,d,a):
         x=self.get('/releases/'+d)
-        require(str(x['id'])==d and x['draft'] is False and x['prerelease'] is False and x['tag_name']==a['tag'] and x['published_at'],'published readback')
+        require(str(x['id'])==d and x['draft'] is False and (x['prerelease'] is initial_prerelease(a) or (a.get('schema')==MILESTONE_AUTH and initial_prerelease(a) and x['prerelease'] is False)) and x['tag_name']==a['tag'] and x['published_at'],'published readback')
         require(self.get('/git/ref/tags/'+a['tag']) is not None and self.target(a['tag'],a['target'])==a['target'],'published tag target')
         assets=self.pages('/releases/'+d+'/assets')
         return release_content_digest(x,assets,a)
 def release_content_digest(row,assets,a):
     require(str(row['id'])==a['draft'] and row['tag_name']==a['tag'] and 'name' in row and 'body' in row and type(assets) is list and all(x['state']=='uploaded' and isinstance(x.get('digest'),str) and re.fullmatch(r'sha256:[a-f0-9]{64}',x['digest']) for x in assets),'published content binding')
-    d=dict(id=row['id'],tag_name=row['tag_name'],target_commitish=a['target'],draft=True,prerelease=False,published_at=None,name=row['name'],body=row['body'],assets=assets)
+    d=dict(id=row['id'],tag_name=row['tag_name'],target_commitish=a['target'],draft=True,prerelease=initial_prerelease(a),published_at=None,name=row['name'],body=row['body'],assets=assets)
     return draft_checked(d,a)
 
 def owner_receipt(event,source,run,workflow_id,sha,actor,at):
     require(event['sender']['id']==actor==OWNER and str(event['repository']['id'])==control_identity(source.config)[0] and oid(sha) and native_id(run) and native_id(workflow_id),'owner event')
-    inputs=event['inputs'];require(set(inputs)=={'source','draft_tag'} and inputs['source']==source.locator and TAG.fullmatch(inputs['draft_tag']),'dispatch inputs')
-    rows=source.pages('/releases');matches=[x for x in rows if x['draft'] is True and x['prerelease'] is False and x['tag_name']==inputs['draft_tag']]
+    inputs=event['inputs'];fields={'source','draft_tag'}|({'operation'} if milestone_config(source.config) else set())
+    require(set(inputs)==fields and inputs['source']==source.locator and TAG.fullmatch(inputs['draft_tag']) and inputs.get('operation','PUBLISH') in ('PUBLISH','CANCEL'),'dispatch inputs')
+    rows=source.pages('/releases');matches=[x for x in rows if x['draft'] is True and (type(x['prerelease']) is bool if milestone_config(source.config) else x['prerelease'] is False) and x['tag_name']==inputs['draft_tag']]
     require(len(matches)==1,'unique draft tag')
     d=source.draft(str(matches[0]['id']));require(d['tag_name']==inputs['draft_tag'],'draft tag drift');a=dict(schema='mc01-rb-owner-dispatch/1',repository=source.repo,draft=str(d['id']),tag=d['tag_name'],target=d['target_commitish'],
         actor=actor,triggering_actor=actor,event='workflow_dispatch',attempt=1,run=run,workflow_id=workflow_id,workflow_sha=sha,at=at,operation='PUBLISH')
+    if milestone_config(source.config):a.update(schema=MILESTONE_AUTH,prerelease=d['prerelease'],operation=inputs['operation'])
     a['draft_digest']=draft_checked(d,a);return a
 
 def release_receipt(event,j,run,sha,actor,at):
@@ -118,10 +121,11 @@ def release_receipt(event,j,run,sha,actor,at):
     r=str(event['repository']['id']);row=event['release'];d=str(row['id'])
     i=j['intents'][request_key(r,d)];a=i['origin']['authorization'];c=i['origin']['config']
     require(event['repository']['full_name']==source_locator(c) and actor==c['executor'] and i['attempt'] is not None and
-            i['resolution'] is None and request_key(r,d) not in j['conflicts'] and row['draft'] is False and row['prerelease'] is False and
+            i['resolution'] is None and request_key(r,d) not in j['conflicts'] and row['draft'] is False and row['prerelease'] is initial_prerelease(a) and
             row['tag_name']==a['tag'] and sha==a['target'] and utc(i['attempt']['at'])<=utc(row['published_at'])<=utc(at),'release intent binding')
     out=dict(schema='DES_RECOVERY_RELEASE_CONTROLLED_V1',intent=i['origin_pin'],repository=r,release=d,tag=a['tag'],target=sha,
                 published_at=row['published_at'],executor=actor,run=run,attempt=1)
+    if milestone_config(c):out.update(schema=MILESTONE_RECEIPT,prerelease=a['prerelease'])
     if 'draft_digest' in a:
         require(release_content_digest(row,row['assets'],a)==a['draft_digest'],'original published content drift')
         out['draft_digest']=a['draft_digest']
@@ -179,8 +183,8 @@ class OriginalProofs:
         token=self.central_credential if label==LABEL else self.source_credential
         return preserved_receipt(adapter,job,label,job_token=token)
 
-    def draft(self,r,d):
-        return Source(self.source_api,r).draft(d)
+    def draft(self,r,d,config=None):
+        return Source(self.source_api,r,config).draft(d)
 
     def authorization(self,run,c,cp,at):
         from adapters import Adapter
@@ -194,19 +198,20 @@ class OriginalProofs:
         from adapters import Adapter
         from mc01_rb_native import acquire
         r=item['origin']['authorization']['repository']
-        native=acquire(Adapter(self.transport,r,LOCATORS[r],max_pages=20),item,self,at)
+        cfg=item['origin']['config']
+        native=acquire(Adapter(self.transport,r,source_locator(cfg),max_pages=20),item,self,at)
         if native is not None:
             from mc01_rb_native import NativeConflict
             auth=item['origin']['authorization']
-            if Source(self.source_api,r).published_digest(auth['draft'],auth)!=auth['draft_digest']:
+            if Source(self.source_api,r,cfg).published_digest(auth['draft'],auth)!=auth['draft_digest']:
                 raise NativeConflict('published content drift')
         return native
 
 class SourcePublisher:
     """One-use capability for a future gated publisher. Never constructed by intake/recovery."""
-    def __init__(self,api,repository):
-        require(not api.read_only and repository in LOCATORS,'source publisher scope')
-        self.source=Source(api,repository)
+    def __init__(self,api,repository,config=None):
+        require(not api.read_only,'source publisher scope')
+        self.source=Source(api,repository,config)
         self.used=False
 
     def publish(self,r,auth,expected,final_guard):
@@ -230,7 +235,7 @@ def source_event(event, context, config, config_pin, journal):
     require(productive_config(config) and context['GITHUB_EVENT_NAME']=='release'
             and context['GITHUB_RUN_ATTEMPT']=='1' and event['action']=='published'
             and str(event['repository']['id'])==context['GITHUB_REPOSITORY_ID']==config['repository']
-            and context['GITHUB_REPOSITORY']==event['repository']['full_name']==LOCATORS[config['repository']],
+            and context['GITHUB_REPOSITORY']==event['repository']['full_name']==source_locator(config),
             'native source identity')
     actor=int(context['GITHUB_ACTOR_ID'])
     require(actor==event['sender']['id'],'event sender')
@@ -242,9 +247,10 @@ def source_event(event, context, config, config_pin, journal):
         from mc01_rb_b2 import reserved,observation
         require(actor!=config['executor'] and all(a['tag']!=row['tag_name'] for a in reserved(journal,config['repository'])),
                 'unreserved publisher or reserved tag interference')
+        if milestone_config(config):return 'OBSERVED_NO_CREDIT',None
         if row['prerelease']:return 'OUTSIDE_STABLE_DOMAIN',None
         return 'OBSERVED_NO_CREDIT',observation(config['repository'],row)
     item=journal['intents'][key]
     require(item['origin']['config_pin']==config_pin,'productive source config')
-    return 'DES_RECOVERY_RELEASE_CONTROLLED_V1',release_receipt(event,journal,context['GITHUB_RUN_ID'],
+    return (MILESTONE_RECEIPT if milestone_config(config) else 'DES_RECOVERY_RELEASE_CONTROLLED_V1'),release_receipt(event,journal,context['GITHUB_RUN_ID'],
                      context['GITHUB_SHA'],actor,context['observed_at'])

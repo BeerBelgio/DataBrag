@@ -7,6 +7,10 @@ LIVE_IDS=set(LOCATORS)|{'1471968926','1472046653','1432354652','1420481523'}
 REF='refs/heads/mc01-rb-pilot-storage'
 def source_locator(c):
     r=c['repository']
+    if c.get('schema')=='mc01-controlled-source/2':
+        from mc01_milestones import REGISTRY
+        require(r in REGISTRY and 'pilot_kind' not in c and 'control_repository' not in c,'milestone source identity')
+        return REGISTRY[r]
     if r in LOCATORS:
         require(c.get('source_locator',LOCATORS[r])==LOCATORS[r] and c.get('pilot_kind','PRODUCT')=='PRODUCT','product locator')
         return LOCATORS[r]
