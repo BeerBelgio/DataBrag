@@ -27,6 +27,8 @@ def acquire(adapter,run_id,config,cp,proofs,at):
             run['event']=='workflow_dispatch' and run['run_attempt']==1 and run['status'] in ('in_progress','completed') and
             run['repository']['id']==run['head_repository']['id']==int(repo) and run['head_sha']==config['workflow_sha'] and
             run['head_branch']==config['dispatch_branch'] and run['actor']['id']==run['triggering_actor']['id']==OWNER,'owner original run')
+    if config.get('scope')=='PRODUCTIVE':
+        require(run['status']=='in_progress','productive owner run has ended')
     jobs,_=adapter.pages(path+'/attempts/1/jobs',envelope='jobs',key='id')
     jobs=[j for j in jobs if j['name']=='authorize'];require(len(jobs)==1,'unique original authorization job')
     j=jobs[0]

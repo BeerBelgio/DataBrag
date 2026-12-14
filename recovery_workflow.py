@@ -61,14 +61,22 @@ def unique(items):
     return result
 
 
-def preserved_receipt(adapter, job, label='AG03_PREMERGE_RECEIPT'):
+def preserved_receipt(adapter, job, label='AG03_PREMERGE_RECEIPT', *, job_token=None):
     """Retrieve original log through gh; retain the receipt record only."""
     address = adapter.name
     require(re.fullmatch(r'BeerBelgio/[A-Za-z0-9_.-]+', address) and
             type(job) is int and job > 0, 'job locator')
     # The CLI inherits the pre-existing scoped GH_TOKEN. Keep diagnostics and
     # raw log bytes out of workflow output, durable state and handoff.
-    with subprocess.Popen(['gh', 'run', 'view', '--repo', address, '--job', str(job), '--log'],
+    command = ['gh', 'run', 'view', '--repo', address, '--job', str(job), '--log']
+    child_env = None
+    if job_token is not None:
+        import os
+        require(isinstance(job_token,str) and job_token, 'explicit original-job reader')
+        command = ['gh','api','--allow-escape-sequences','--hostname','github.com','--method','GET',
+                   f'repos/{address}/actions/jobs/{job}/logs']
+        child_env = {'PATH':os.environ['PATH'],'GH_TOKEN':job_token,'GH_PROMPT_DISABLED':'1'}
+    with subprocess.Popen(command, env=child_env,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         from threading import Timer
         timer = Timer(20, process.kill)

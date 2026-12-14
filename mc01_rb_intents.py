@@ -15,15 +15,44 @@ def empty():return dict(schema=SCHEMA,intents={},conflicts={},alternatives={})
 
 def request_key(r,draft):return group(r,'release-intent',draft)
 
+PRODUCT_CONFIG = 'mc01-controlled-source/1'
+MILESTONE_CONFIG = 'mc01-controlled-source/2'
+MILESTONE_AUTH = 'mc01-rb-owner-dispatch/2'
+MILESTONE_RECEIPT = 'DES_RECOVERY_MILESTONE_CONTROLLED_V2'
+
+def milestone_config(c):
+    return c.get('schema') == MILESTONE_CONFIG
+
+def initial_prerelease(a):
+    return a['prerelease'] if a.get('schema') == MILESTONE_AUTH else False
+
+def productive_config(c):
+    fields = set('schema scope repository boundary authority verifier scope_pin bootstrap_pin denied_pin workflow_sha workflow_id dispatch_workflow_sha256 dispatch_branch receipt_ref receipt_verifier receipt_workflow receipt_caller receipt_caller_sha256 receipt_reusable receipt_job executor start expires'.split())
+    from mc01_milestones import REGISTRY
+    return (set(c) == fields and c['schema'] in (PRODUCT_CONFIG,MILESTONE_CONFIG) and c['scope'] == 'PRODUCTIVE'
+            and c['repository'] in (REGISTRY if milestone_config(c) else SOURCES) and all(digest(c[k]) for k in
+                ('boundary','authority','verifier','scope_pin','bootstrap_pin','denied_pin','dispatch_workflow_sha256','receipt_verifier','receipt_caller_sha256'))
+            and oid(c['receipt_ref']) and oid(c['workflow_sha']) and native_id(c['receipt_workflow'])
+            and native_id(c['workflow_id']) and c['dispatch_branch']=='main'
+            and c['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml'
+            and c['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml'
+            and c['receipt_job']=='receipt / receipt' and type(c['executor']) is int
+            and c['executor']>0 and c['executor']!=OWNER and utc(c['start'])<utc(c['expires']))
+
 def auth_checked(a,ap,config,cp,at):
     checked(config,cp);checked(a,ap)
-    require(config['schema']=='mc01-rb-isolated-config/1' and config['scope']=='ISOLATED_ONLY' and
+    isolated = config['schema']=='mc01-rb-isolated-config/1' and config['scope']=='ISOLATED_ONLY'
+    require((isolated or productive_config(config) and digest(a.get('draft_digest'))) and
             bool(source_locator(config)) and bool(control_identity(config)) and digest(config['boundary']) and digest(config['authority']) and
             digest(config['verifier']) and digest(config['scope_pin']) and digest(config['bootstrap_pin']) and digest(config['denied_pin']) and oid(config['workflow_sha']) and native_id(config['workflow_id']) and digest(config['dispatch_workflow_sha256']) and config['dispatch_branch']=='main' and oid(config['receipt_ref']) and digest(config['receipt_verifier']) and native_id(config['receipt_workflow']) and config['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml' and config['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml' and config['receipt_job']=='receipt / receipt' and
             type(config['executor']) is int and config['executor']>0 and config['executor']!=OWNER and
             utc(config['start'])<=utc(at)<utc(config['expires']),'isolated config')
-    require(set(a) in ({'schema','repository','draft','tag','target','actor','triggering_actor','event','attempt','run','workflow_id','workflow_sha','at','operation'},{'schema','repository','draft','tag','target','actor','triggering_actor','event','attempt','run','workflow_id','workflow_sha','at','operation','draft_digest'}) and
-            a['schema']==AUTH and a['operation'] in ('PUBLISH','CANCEL') and a['repository']==config['repository'] and native_id(a['draft']) and
+    fields={'schema','repository','draft','tag','target','actor','triggering_actor','event','attempt','run','workflow_id','workflow_sha','at','operation'}
+    if milestone_config(config):
+        fields |= {'draft_digest','prerelease'}
+        require(type(a.get('prerelease')) is bool,'initial milestone class')
+    require(set(a) in (fields,fields|{'draft_digest'}) and
+            a['schema']==(MILESTONE_AUTH if milestone_config(config) else AUTH) and a['operation'] in ('PUBLISH','CANCEL') and a['repository']==config['repository'] and native_id(a['draft']) and
             isinstance(a['tag'],str) and TAG.fullmatch(a['tag']) and oid(a['target']) and
             a['actor']==a['triggering_actor']==OWNER and a['event']=='workflow_dispatch' and a['attempt']==1 and
             native_id(a['run']) and a['workflow_id']==config['workflow_id'] and a['workflow_sha']==config['workflow_sha'] and
@@ -31,13 +60,15 @@ def auth_checked(a,ap,config,cp,at):
     return a
 
 def draft_checked(d,a):
-    require(str(d['id'])==a['draft'] and d['tag_name']==a['tag'] and d['draft'] is True and d['prerelease'] is False and
+    require(str(d['id'])==a['draft'] and d['tag_name']==a['tag'] and d['draft'] is True and d['prerelease'] is initial_prerelease(a) and
             d['target_commitish']==a['target'] and d['published_at'] is None,'draft binding')
     # Bind title, notes and assets without storing their contents.
     assets=d.get('assets',[]);require(type(assets) is list,'assets')
     require(all(x.get('state')=='uploaded' for x in assets),'draft asset incomplete')
     ids=[str(x['id']) for x in assets];require(len(ids)==len(set(ids)),'duplicate asset')
-    return pin([str(d['id']),d['tag_name'],d['target_commitish'],d.get('name'),d.get('body'),sorted((str(x['id']),x['name'],x['size'],x.get('digest'),x.get('label'),x.get('content_type')) for x in assets)])
+    body=[str(d['id']),d['tag_name'],d['target_commitish'],d.get('name'),d.get('body'),sorted((str(x['id']),x['name'],x['size'],x.get('digest'),x.get('label'),x.get('content_type')) for x in assets)]
+    if a.get('schema')==MILESTONE_AUTH:body=[MILESTONE_AUTH,initial_prerelease(a),*body]
+    return pin(body)
 
 def validate(j):
     require(set(j) in ({'schema','intents','conflicts','alternatives'},{'schema','intents','conflicts','alternatives','pilot_seal'}) and j['schema']==SCHEMA and set(j['conflicts'])<=set(j['intents']) and all(v=='NATIVE_ORIGIN_CONFLICT' for v in j['conflicts'].values()),'intent journal')
@@ -101,8 +132,11 @@ def add(j,a,ap,c,cp,d,at,scope,bootstrap,denied):
 
 def native_checked(i,n,np,at):
     checked(n,np);o=i['origin'];a=o['authorization'];c=o['config'];t=i['attempt']
-    require(t is not None and set(n)=={'schema','intent','repository','release','tag','target','published_at','executor','actor','triggering_actor','run','job','workflow_sha','attempt','event','started_at','completed_at','receipt'} and
-            n['schema']=='DES_RECOVERY_RELEASE_CONTROLLED_V1' and n['intent']==i['origin_pin'] and
+    fields={'schema','intent','repository','release','tag','target','published_at','executor','actor','triggering_actor','run','job','workflow_sha','attempt','event','started_at','completed_at','receipt'}
+    if milestone_config(c):
+        fields.add('prerelease');require(n.get('prerelease') is a['prerelease'],'original milestone class')
+    require(t is not None and set(n)==fields and
+            n['schema']==(MILESTONE_RECEIPT if milestone_config(c) else 'DES_RECOVERY_RELEASE_CONTROLLED_V1') and n['intent']==i['origin_pin'] and
             n['repository']==a['repository'] and n['release']==a['draft'] and n['tag']==a['tag'] and n['target']==a['target'] and
             n['executor']==n['actor']==n['triggering_actor']==c['executor'] and n['workflow_sha']==c['receipt_ref'] and
             n['attempt']==1 and n['event']=='release' and native_id(n['run']) and native_id(n['job']) and
@@ -112,6 +146,7 @@ def native_checked(i,n,np,at):
     from mc01_probe import parse
     expected={k:n[k] for k in ('schema','intent','repository','release','tag','target','published_at','executor','run','attempt')}
     if 'draft_digest' in a:expected['draft_digest']=a['draft_digest']
+    if milestone_config(c):expected['prerelease']=a['prerelease']
     require(parse(n['receipt'])==expected,'controlled original receipt bytes')
     return n
 
@@ -151,6 +186,7 @@ def dispatch(storage,k,port,at):
     local(storage);tip,files=storage.current();inner,_,j=read_rb(files);i=j['intents'][k]
     if i['attempt'] is not None or i['resolution'] is not None or k in j['conflicts']:return 'RECONCILE_ONLY'
     o=i['origin'];a=o['authorization'];c=o['config']
+    require(c['scope']=='ISOLATED_ONLY' and c['schema']=='mc01-rb-isolated-config/1','isolated publisher configuration')
     auth_checked(a,o['authorization_pin'],c,o['config_pin'],at)
     require_sealed(inner,c,j)
     from mc01_rb_b2 import no_overlap

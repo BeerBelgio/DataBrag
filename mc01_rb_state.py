@@ -61,6 +61,7 @@ def require_sealed(inner,c,j=None):
     require(lane['sealed'] is not None and lane['sealed']['boundary']==c['boundary'],'controlled boundary not sealed')
 
 def authorize(storage,a,ap,c,cp,port,at,scope,bootstrap,denied):
+    require(c['scope']=='ISOLATED_ONLY' and c['schema']=='mc01-rb-isolated-config/1','isolated source configuration')
     local(storage);tip,files=storage.current();inner,_,j=read_rb(files)
     require_sealed(inner,c,j)
     from mc01_rb_pilot_storage import PilotStorage
@@ -70,6 +71,7 @@ def authorize(storage,a,ap,c,cp,port,at,scope,bootstrap,denied):
     return save_journal(storage,tip,files,new),k
 
 def cancel_authorized(storage,k,a,ap,c,cp,port,at):
+    require(c['scope']=='ISOLATED_ONLY' and c['schema']=='mc01-rb-isolated-config/1','isolated source configuration')
     local(storage);tip,files=storage.current();_,_,j=read_rb(files)
     from mc01_rb_pilot_storage import PilotStorage
     if type(storage) is PilotStorage:storage.check_publish()
@@ -104,9 +106,14 @@ class Store:
     def head(self):return self.base.head()
 
 def controlled_plan(transport,core,ext,j,boundary,bp,enrollments,bootstraps,configs,port,at):
+    require(port.scope=='ISOLATED_ONLY', 'isolated controlled port')
+    return _controlled_plan(transport,core,ext,j,boundary,bp,enrollments,bootstraps,configs,port,at,productive=False)
+
+def _controlled_plan(transport,core,ext,j,boundary,bp,enrollments,bootstraps,configs,port,at,*,productive):
     from adapters import Adapter
+    from mc01_rb_intents import productive_config
     b=checked(boundary,bp);require(b['metric']=='RELEASES','release boundary')
-    require(port.scope=='ISOLATED_ONLY' and not j['conflicts'],'no production closure or unresolved origin conflict')
+    require(not j['conflicts'],'unresolved origin conflict')
     scopes={(s['repository'],s['kind']):s for s in b['scopes']}
     require(set(scopes)==SCOPES['RELEASES'] and len(scopes)==len(b['scopes']),'scope inventory')
     require(set(configs)==set(SOURCES),'control inventory')
@@ -115,7 +122,7 @@ def controlled_plan(transport,core,ext,j,boundary,bp,enrollments,bootstraps,conf
         e,ep=enrollments[r];enrolled(e,ep,r,'release',at)
         cfg,cp=configs[r];checked(cfg,cp)
         require(cfg['repository']==r and cfg['boundary']==bp and cfg['authority']==e['authority'] and cfg['verifier']==e['verifier'] and
-                cfg['scope']=='ISOLATED_ONLY' and utc(cfg['start'])<=utc(at)<utc(cfg['expires']),'controlled lane enrollment')
+                (productive_config(cfg) if productive else cfg['scope']=='ISOLATED_ONLY') and utc(cfg['start'])<=utc(at)<utc(cfg['expires']),'controlled lane enrollment')
         # B2: authenticate the controlled journal/publisher path, not
         # universal exclusivity of GitHub release operations.
         require(port.control_ready(r,cp),'controlled domain not established')
