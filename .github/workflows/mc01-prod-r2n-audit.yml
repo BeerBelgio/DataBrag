@@ -1,0 +1,49 @@
+# Qualification-only branch; never merge this workflow into production.
+name: MC01 PROD-R2-N isolated readiness audit
+on:
+  push:
+    branches: ['echo/mc01-prod-r2n-audit']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/mc01-prod-r2n-audit' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Native identity and exact provider ancestry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASE=380add9175bc0eb5e3729d92decb31fd536d2e64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = ecbf1c27ba9f4c80d185b148ebbf6397ec920bd6
+          git merge-base --is-ancestor 73155d314053fe4e2c8117ecaff5470895242cc2 "$BASE"
+          git diff --name-only "$BASE" HEAD | python3 -c 'import sys; p=sys.stdin.read().splitlines(); assert p and all(x.startswith("r2n-audit/") or x==".github/workflows/mc01-prod-r2n-audit.yml" for x in p)'
+          gh api --method GET "repos/BeerBelgio/DataBrag/actions/runs/$GITHUB_RUN_ID/attempts/1" | jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" '.id==$run and .repository.id==1471968926 and .head_repository.id==1471968926 and .event=="push" and .head_branch=="echo/mc01-prod-r2n-audit" and .head_sha==$sha and .run_attempt==1 and .path==".github/workflows/mc01-prod-r2n-audit.yml"'
+      - name: Immutable I10 bytes only, no reader campaign rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B r2n-audit/verification/check_i10_bytes.py
+      - name: New readiness checks only
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: r2n-audit/verification
+        run: |
+          set -euo pipefail
+          cd r2n-audit
+          export PYTHONPATH="$PWD/verification"
+          sha256sum --status -c SHA256SUMS.txt
+          python3 -B -m unittest -v verification/test_native_gate.py
+          echo "MC01_R2N_READINESS_AUDIT_PASS provider=380add9175bc0eb5e3729d92decb31fd536d2e64 audit=$GITHUB_SHA credit=0 native_permissions=NOT_PROVEN"
