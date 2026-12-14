@@ -2,6 +2,7 @@ e8ff7ba9af826f996316a8a7dd5f3361922b33a3cbccb79697cf1cde6bc2ec42  ./.github/work
 a2bdb1ee72c6d1a8e8b36415bf6d204488b5faff1d7cb2242559eee007200784  ./.github/workflows/fc08-synthetic.yml
 60be0134b87dc9eebfae0e75c95ddf1b632b485904f0be0e5bdd4bec0bca306d  ./.github/workflows/fc08-writer-test.yml
 227eb1370a80a2c02e09e7cf15c620176832281e1ba5d104ca0be79869bea63b  ./.github/workflows/mc01-controlled-publish.yml
+4debf60fa09447256b4ed0e9e35082cb2595e589ef1284604ad61514e29ffd6e  ./.github/workflows/mc01-controlled-receipt.yml
 02a184e2b05f3edee0523331cf81553aadc73846fb30aa8ed86b2f50f25e487c  ./.github/workflows/mc01-prod-a3-qualification.yml
 c7bd68313cc2404becca3c5a28c51a524fbd9925a58173143b1113f54b3a54f0  ./.github/workflows/mc01-prod-i4-fix01-qualification.yml
 1ad2e806e93d4bebfa524347f49a1295490f401cbc78b6b3ecde914441e9881b  ./.github/workflows/mc01-prod-r1-qualification.yml
