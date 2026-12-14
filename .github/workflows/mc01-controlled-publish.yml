@@ -1,0 +1,85 @@
+name: Publish controlled milestone (R2)
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        type: choice
+        required: true
+        options:
+          - BeerBelgio/index-html
+          - BeerBelgio/Digital-EcoSystem
+          - BeerBelgio/DataBrag
+          - BeerBelgio/DiGEST
+          - BeerBelgio/beerbelgio.github.io
+          - BeerBelgio/b4-m4l
+          - BeerBelgio/email-signatures
+          - BeerBelgio/beerbelgio
+      draft_tag: {type: string, required: true}
+      operation:
+        type: choice
+        required: true
+        default: PUBLISH
+        options: [PUBLISH, CANCEL]
+permissions: {}
+concurrency:
+  group: databrag-recovery-storage
+  queue: max
+  cancel-in-progress: false
+jobs:
+  authorize:
+    if: github.repository_id == '1471968926' && github.actor_id == '310602177' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.RECOVERY_RUNTIME_VERSION == 'MC01-PROD-R2' && vars.RECOVERY_DB_HEAD == github.sha && vars.RECOVERY_MODE == 'live' && vars.RECOVERY_ALLOW_LIVE == 'yes' && vars.MC01_MILESTONE_CONTROL_SHA256 != ''
+    environment: recovery-databrag
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      repository: ${{ steps.authorize.outputs.repository }}
+      operation: ${{ steps.authorize.outputs.operation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: authorize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_DB_HEAD: ${{ vars.RECOVERY_DB_HEAD }}
+          RECOVERY_RUNTIME_WORKFLOW_SHA256: ${{ vars.RECOVERY_RUNTIME_WORKFLOW_SHA256 }}
+          MC01_MILESTONE_CONTROL_SHA256: ${{ vars.MC01_MILESTONE_CONTROL_SHA256 }}
+          MC01_CONTROL_READ_TOKEN: ${{ secrets.MC01_CONTROL_READ_TOKEN }}
+          MC01_RELEASES_SOURCE_READ_TOKEN: ${{ secrets.MC01_RELEASES_SOURCE_READ_TOKEN }}
+        run: python3 -B mc01_milestone_hosted.py authorize
+  publish:
+    needs: authorize
+    if: needs.authorize.result == 'success' && needs.authorize.outputs.repository != '' && github.repository_id == '1471968926' && github.actor_id == '310602177' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.RECOVERY_RUNTIME_VERSION == 'MC01-PROD-R2' && vars.RECOVERY_DB_HEAD == github.sha && vars.RECOVERY_MODE == 'live' && vars.RECOVERY_ALLOW_LIVE == 'yes'
+    environment: recovery-milestone-publish
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: source
+        if: needs.authorize.outputs.operation == 'PUBLISH'
+        with:
+          app-id: ${{ vars.MC01_RELEASES_PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.MC01_RELEASES_PUBLISHER_PRIVATE_KEY }}
+          owner: BeerBelgio
+          repositories: ${{ needs.authorize.outputs.repository }}
+          permission-contents: write
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_DB_HEAD: ${{ vars.RECOVERY_DB_HEAD }}
+          RECOVERY_RUNTIME_WORKFLOW_SHA256: ${{ vars.RECOVERY_RUNTIME_WORKFLOW_SHA256 }}
+          MC01_MILESTONE_CONTROL_SHA256: ${{ vars.MC01_MILESTONE_CONTROL_SHA256 }}
+          MC01_CONTROL_READ_TOKEN: ${{ secrets.MC01_CONTROL_READ_TOKEN }}
+          MC01_RELEASES_SOURCE_READ_TOKEN: ${{ secrets.MC01_RELEASES_SOURCE_READ_TOKEN }}
+          MC01_RELEASES_PUBLISH_TOKEN: ${{ steps.source.outputs.token }}
+        run: python3 -B mc01_milestone_hosted.py publish

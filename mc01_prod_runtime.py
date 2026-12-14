@@ -73,6 +73,11 @@ def inner_view(files):
     return p,{STATE:c.seal(dict(q,**{AKEY:a})),SNAPSHOT:files[SNAPSHOT]}
 
 def read_runtime(files):
+    from mc01_prod_milestone import KEY as MKEY, read as read_milestones
+    if MKEY in RecoveryCodec().unseal(files[STATE]):return read_milestones(files)
+    return _read_r1(files)
+
+def _read_r1(files):
     c=RecoveryCodec();p,inner=inner_view(files)
     if p is None:
         core=c.read(files);return core,c.validate(files[SNAPSHOT],core['snapshot']),None,None
@@ -80,12 +85,12 @@ def read_runtime(files):
     if p['schema']==SCHEMA:
         require(not core['credits']['RELEASES'] and ext['origins']['RELEASES']=={} and r==empty_r() and j==empty_j() and a['lanes']['RELEASES']['generation']==0,'RELEASES disabled')
     else:
-        from mc01_rb_intents import productive_config
+        from mc01_rb_intents import productive_config, PRODUCT_CONFIG
         lane=a['lanes']['RELEASES']; seal=arc['lanes']['RELEASES']['sealed']
         require(lane['generation']>0 and seal is not None and r==empty_r() and 'pilot_seal' not in j,
                 'mixed RELEASES runtime state')
         for item in j['intents'].values():
-            require(productive_config(item['origin']['config']) and item['origin']['config']['boundary']==seal['boundary'], 'nonproductive journal')
+            require(item['origin']['config']['schema']==PRODUCT_CONFIG and productive_config(item['origin']['config']) and item['origin']['config']['boundary']==seal['boundary'], 'nonproductive journal')
         require(doc['metrics']['RELEASES']['mode']=='BASELINE_DELTA','unqualified v2 release projection')
     require(set(core['credits']['COMMITS'])>=set(ADOPTED),'adopted credits lost')
     require(sorted(g for groups in a['adopted'].values() for g in groups)==ADOPTED,'exact original adoption')
@@ -302,7 +307,9 @@ class Port:
     def g(self,*a,**kw):return self.base.g(*a,**kw)
     def save(self,expected,files):
         if self.ref==STORAGE:read_runtime(files)
-        else:RecoveryCodec().validate(files[SNAPSHOT],sha(files[SNAPSHOT]))
+        else:
+            from mc01_prod_milestone import validate_snapshot
+            validate_snapshot(files[SNAPSHOT],sha(files[SNAPSHOT]))
         self.guard();return self.base.save(expected,files,before_push=self.cas_guard)
 
 def publish(storage,output,h):
@@ -318,6 +325,10 @@ def intake(event,e,services):
     storage,output=services.storage,services.output
     tip,files=storage.current();oh,of=output.current();require(tip is not None and oh is not None,'existing storage/output required')
     core,doc,meta,_=read_runtime(files)
+    from mc01_prod_milestone import SCHEMA as M3, CONTROL_ENV
+    if meta is not None and (meta['schema']==M3 or e.get(CONTROL_ENV)):
+        from mc01_prod_milestone import intake as milestone_intake
+        return milestone_intake(event,e,services,notice,tip,files,oh,of)
     if sha(files[SNAPSHOT])!=core['public_pin'] or oh!=core['public_head']:
         require(e['RECOVERY_MODE']=='live','pending live publication; no shadow acquisition');h=publish(storage,output,tip);return h,'RECOVERED_ONLY'
     require(of[SNAPSHOT]==files[SNAPSHOT] and sha(of[SNAPSHOT])==core['public_pin'],'last-good output drift')
@@ -485,6 +496,26 @@ def hosted(event,e):
                 proofs=OriginalProofs(Api(reader,read_only=True),reader,Api(token,read_only=True),token,transport)
                 def fresh():return pin(read_release_control(e,get_json))
                 return ReleaseLane(bundle,expected,fresh,transport,proofs,runtime_args(e,self.native()),self.clock)
+
+            def milestones(self,e):
+                from mc01_prod_source import Api, OriginalProofs
+                from mc01_release_transport import ReleaseRest
+                from mc01_milestone_native import stable_scan
+                from mc01_milestones import REGISTRY
+                from mc01_prod_milestone import Lane, CONTROL_ENV, read_control as read_milestone_control
+                bundle=read_milestone_control(e,get_json);expected=e[CONTROL_ENV]
+                reader=e['MC01_RELEASES_SOURCE_READ_TOKEN']
+                require(reader and reader not in (token,e['MC01_CONTROL_READ_TOKEN']),'separate milestone source reader')
+                api=Api(reader,read_only=True,budget=1500)
+                transport=ReleaseRest(list(REGISTRY.values()),budget=300,api_version='2022-11-28',live=True,token=lambda:reader,min_remaining=50)
+                proofs=OriginalProofs(api,reader,Api(token,read_only=True,budget=200),token,transport)
+                def inventory():
+                    # At zero the reader must establish draft visibility. Later
+                    # public inventory and exact draft authorization are separate.
+                    from mc01_prod_milestone import compatibility
+                    _,sealed=compatibility(self.storage.current()[1])
+                    return stable_scan(api,draft_visibility=sealed is None)
+                return Lane(bundle,expected,lambda:pin(read_milestone_control(e,get_json)),inventory,proofs,runtime_args(e,self.native()),self.clock)
 
             def observation(self,a,ap,standing,at):
                 tr=Rest([v[0] for v in DES_REGISTRY_CANDIDATE.values()],budget=180,api_version='2022-11-28',live=True,token=lambda:token,max_bytes=8*1024*1024,min_remaining=100)

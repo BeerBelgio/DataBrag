@@ -5,7 +5,7 @@ from mc01_candidate import SOURCES, OWNER, checked, digest, pin, require, utc
 from mc01_adapters import LOCATORS
 from mc01_i4_state import advance_archive
 from mc01_prod_a import enrollment, advance_control, kernel_enrollments, validate_plan, pack
-from mc01_rb_intents import add, draft_checked, productive_config, preserve, resolve
+from mc01_rb_intents import add, draft_checked, productive_config, preserve, resolve, PRODUCT_CONFIG
 from mc01_rb_state import _controlled_plan
 from mc01_rb_b2 import observe, no_overlap
 from mc01_rb_native import NativeConflict
@@ -47,7 +47,7 @@ class ReleaseLane:
         require(bundle['armed'] in ([],[INDEX],[DES_ID]), 'one approved publication route')
         for r,(c,cp) in self.configs.items():
             src=self.cfg['sources'][r]
-            require(productive_config(c) and c['repository']==r and src['producer_config']==cp
+            require(c['schema']==PRODUCT_CONFIG and productive_config(c) and c['repository']==r and src['producer_config']==cp
                     and c['authority']==self.cfg['authority_root'] and c['boundary']==self.cfg['boundary']
                     and c['verifier']==src['verifier'] and c['receipt_verifier']==src['reusable']
                     and c['receipt_workflow']==str(src['workflow_id']) and c['dispatch_workflow_sha256']==src['caller']
