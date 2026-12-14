@@ -115,10 +115,11 @@ class GitFiles:
         require(self.head() == tip, 'state changed during read')
         return tip, files
 
-    def save(self, expected, files):
+    def save(self, expected, files, *, before_push=None):
         tip, old = self.current()
         require(tip == expected and set(files) == self.paths, 'stale state or invalid file inventory')
         if files == old:
+            if before_push:before_push()
             return tip
         self.g('read-tree', '--empty')
         for path in sorted(files):
@@ -130,6 +131,7 @@ class GitFiles:
         parents = ['-p', expected] if expected else []
         child = self.g('commit-tree', tree, *parents, data=b'Operational Recovery\n').decode().strip()
         require(self.head() == expected, 'state advanced before push')
+        if before_push:before_push()
         self.g('push', '--porcelain', self.address, child + ':' + self.ref)
         require(self.head() == child and self.read(child) == files and self.head() == child,
                 'uncertain state update; reconcile ref')

@@ -11,6 +11,7 @@ from mc01_candidate import DES, OWNER, SOURCES, checked, digest, group, oid, pin
 from mc01_recovery import RecoveryCodec, STATE, SNAPSHOT, overlay_prepared, origin_records
 from mc01_prod_a import (read as read_a, pack, initial_control, advance_control, enrollment,
                         legacy_pins, heads, no_credit_rows, native_commits, validate_plan, CK, RK, R_KEY, KEY as AKEY)
+from mc01_prod_releases import ReleaseLane, V2, read_control as read_release_control
 from mc01_commits_dynamic import DynamicRest, Receipts, receipt_matches, x2_trust
 from mc01_i4_state import read_i4, advance_archive
 from mc01_prospective import transition_from_checkpoint
@@ -64,7 +65,7 @@ def inner_view(files):
     require(AKEY not in q,'preparation checkpoint forbidden')
     if p is None:
         core=c.read(files);require(not core['credits']['COMMITS'] and not core['credits']['RELEASES'],'legacy credit outside runtime');return None,files
-    require(set(p)=={'schema','migration','public_material','standing_history','control'} and p['schema']==SCHEMA and digest(p['migration']) and digest(p['public_material']),'productive state schema')
+    require(set(p)=={'schema','migration','public_material','standing_history','control'} and p['schema'] in (SCHEMA,V2) and digest(p['migration']) and digest(p['public_material']),'productive state schema')
     a=deepcopy(p['control']);require(set(a)=={'legacy','lanes','adopted'},'productive control fields')
     # Explicit transient adapter to the accepted preparation codec. No A
     # checkpoint may enter this runtime, and no scope flag is persisted.
@@ -76,7 +77,16 @@ def read_runtime(files):
     if p is None:
         core=c.read(files);return core,c.validate(files[SNAPSHOT],core['snapshot']),None,None
     core,ext,legacy,doc,arc,i4,cu,r,j,a=read_a(inner)
-    require(not core['credits']['RELEASES'] and ext['origins']['RELEASES']=={} and r==empty_r() and j==empty_j() and a['lanes']['RELEASES']['generation']==0,'RELEASES disabled')
+    if p['schema']==SCHEMA:
+        require(not core['credits']['RELEASES'] and ext['origins']['RELEASES']=={} and r==empty_r() and j==empty_j() and a['lanes']['RELEASES']['generation']==0,'RELEASES disabled')
+    else:
+        from mc01_rb_intents import productive_config
+        lane=a['lanes']['RELEASES']; seal=arc['lanes']['RELEASES']['sealed']
+        require(lane['generation']>0 and seal is not None and r==empty_r() and 'pilot_seal' not in j,
+                'mixed RELEASES runtime state')
+        for item in j['intents'].values():
+            require(productive_config(item['origin']['config']) and item['origin']['config']['boundary']==seal['boundary'], 'nonproductive journal')
+        require(doc['metrics']['RELEASES']['mode']=='BASELINE_DELTA','unqualified v2 release projection')
     require(set(core['credits']['COMMITS'])>=set(ADOPTED),'adopted credits lost')
     require(sorted(g for groups in a['adopted'].values() for g in groups)==ADOPTED,'exact original adoption')
     require(arc['lanes']['COMMITS']['sealed']['boundary']==BOUNDARY,'boundary drift')
@@ -102,9 +112,26 @@ def durable(inner,meta):
 
 def control_checked(d,dp,e):
     a=checked(d,dp)
-    require(set(a)=={'schema','scope','owner','repository','workflow_id','environment','candidate','workflow','material','public_material','migration','enrollment'} and a['schema']=='mc01-runtime-control/1' and a['scope']=='PRODUCTIVE' and a['owner']==OWNER and a['repository']==PROVIDER_ID and a['workflow_id']==WF_ID and a['environment']==ENVIRONMENT,'independent productive control')
+    fields=set(a)
+    if a.get('schema')=='mc01-runtime-control/2':
+        require('technical_rebind' in fields and type(a['technical_rebind']) is dict, 'original control required')
+        fields.remove('technical_rebind')
+    require(fields=={'schema','scope','owner','repository','workflow_id','environment','candidate','workflow','material','public_material','migration','enrollment'} and a['schema'] in ('mc01-runtime-control/1','mc01-runtime-control/2') and a['scope']=='PRODUCTIVE' and a['owner']==OWNER and a['repository']==PROVIDER_ID and a['workflow_id']==WF_ID and a['environment']==ENVIRONMENT,'independent productive control')
     require(a['candidate']==e['RECOVERY_DB_HEAD'] and a['workflow']==e['RECOVERY_RUNTIME_WORKFLOW_SHA256'] and digest(a['material']) and digest(a['public_material']),'control runtime binding')
     require(a['enrollment'] is None or type(a['enrollment']) is dict,'control lane');return a
+
+def check_rebind(previous, successor, lane):
+    """Only candidate/workflow and chain coordinates may change in a technical rebind."""
+    require(type(previous) is dict and previous['lane']=='COMMITS' and previous['status']=='ENABLED',
+            'active original COMMITS enrollment required')
+    parent=pin(previous)
+    require(successor['previous']==parent and successor['generation']==previous['generation']+1
+            and (lane['config']==parent or lane['config']==pin(successor)), 'rebind ancestry')
+    require(previous['candidate']!=successor['candidate'] or previous['workflow']!=successor['workflow'],
+            'rebind has no technical change')
+    mutable={'generation','previous','candidate','workflow'}
+    require({k:v for k,v in previous.items() if k not in mutable}==
+            {k:v for k,v in successor.items() if k not in mutable}, 'technical rebind changed authority')
 
 def material_checked(material,mp,publication):
     m=checked(material,mp)
@@ -163,7 +190,7 @@ def migration(files,prepared,tip,oh,ctl,cp,material,at,e,rest):
 def runtime_args(e,rest):
     return dict(candidate_head=e['RECOVERY_DB_HEAD'],workflow_pin=e['RECOVERY_RUNTIME_WORKFLOW_SHA256'],trust_pin=rest.trust_pin,isolated_root=ISO_ROOT)
 
-def project_runtime(files,prepared,at,e,ctl,material,rest,owner_reconcile):
+def project_runtime(files,prepared,at,e,ctl,material,rest,owner_reconcile,release=None,*,defer=False):
     c=RecoveryCodec();core,doc,p,parts=read_runtime(files);ext,legacy,arc,i4,cu,r,j,a=parts;nc=c.read(prepared)
     require(all(nc[k]==core[k] for k in ('authority','cutover','merge_boundary')) and all(nc['credits'][n]==core['credits'][n] for n in core['credits'] if n!='MERGES'),'ordinary authority/credit preservation')
     require(all(nc['credits']['MERGES'].get(k)==v for k,v in core['credits']['MERGES'].items()),'MERGES credit loss')
@@ -181,7 +208,9 @@ def project_runtime(files,prepared,at,e,ctl,material,rest,owner_reconcile):
         if cfg is not None:
             try:
                 require(ctl['public_material']==p['public_material'],'public adoption pin drift')
-                lane=a['lanes']['COMMITS'];cp=pin(cfg);enrollment(cfg,cp,nc,'COMMITS',at,lane,**runtime_args(e,rest))
+                lane=a['lanes']['COMMITS']
+                if 'technical_rebind' in ctl:check_rebind(ctl['technical_rebind'],cfg,lane)
+                cp=pin(cfg);enrollment(cfg,cp,nc,'COMMITS',at,lane,**runtime_args(e,rest))
                 advanced=deepcopy(lane);advance_control(advanced,cfg,cp)
                 if cfg['status']=='REVOKED' or not utc(cfg['start'])<=utc(at)<utc(cfg['expires']):status='REVOKED_OR_EXPIRED';a['lanes']['COMMITS']=advanced
                 else:
@@ -191,16 +220,59 @@ def project_runtime(files,prepared,at,e,ctl,material,rest,owner_reconcile):
                     for o in plan['origins'].values():public_receipt(o,rs)
                     plans['COMMITS']=plan;advanced['exclusions']=ex;pending=advanced;status='HOLD'
             except (ValueError,TypeError,KeyError,OSError,TimeoutError,RecursionError):status='HOLD'
-    result,outcomes=overlay_prepared(base,prepared,plans,at,_full_observation_at=at)
-    if outcomes.get('COMMITS')=='QUALIFIED_ISOLATED':a['lanes']['COMMITS']=pending;status='QUALIFIED'
-    na=advance_archive(arc,core,nc,{},dict(boundaries={}),at);v=c.unseal(result[STATE]);result[STATE]=c.seal(dict(v,mc01_prospective=na));rc,rx,*_=read_i4(result,c)
-    records=deepcopy(cu['receipts'])
-    for o in rx['origins']['COMMITS'].values():
-        k=o['proof']['receipt']
-        if k not in records:records[k]=capture.rows[k]
-        public_receipt(o,records)
-    out=durable(pack(result,dict(cu,receipts=records),r,j,a),meta)
-    return out,status
+    release_status=None
+    new_journal=j
+    if release is not None:
+        release_status='HOLD'
+        try:
+            if release.admit(core,a,at):
+                new_journal=release.observe_alternatives(j)
+                rp,release_archive=release.plan(core,ext,nc,arc,new_journal,a,at)
+                plans['RELEASES']=rp
+            else:
+                release.fresh()
+                if p['schema']==V2:
+                    advance_control(a['lanes']['RELEASES'],release.cfg,pin(release.cfg))
+                release_status='REVOKED_OR_EXPIRED'
+        except (ValueError,TypeError,KeyError,OSError,TimeoutError,RecursionError):
+            pass
+    def assemble(commits_ok=True,releases_ok=True):
+        # Reuse the same observations on a late control change. Each invocation
+        # gets a fresh copy so a rejected lane cannot leak a generation or receipt.
+        accepted=plans.copy()
+        control=deepcopy(a)
+        metadata=deepcopy(meta)
+        journal=new_journal if releases_ok and p['schema']==V2 else j
+        cs,rs=status,release_status
+        if not commits_ok:
+            control['lanes']['COMMITS']=deepcopy(parts[-1]['lanes']['COMMITS'])
+            accepted.pop('COMMITS',None)
+            cs='HOLD_CONTROL_DRIFT'
+        if not releases_ok:
+            control['lanes']['RELEASES']=deepcopy(parts[-1]['lanes']['RELEASES'])
+            accepted.pop('RELEASES',None)
+            rs='HOLD_CONTROL'
+        result,outcomes=overlay_prepared(base,prepared,accepted,at,_full_observation_at=at)
+        if outcomes.get('COMMITS')=='QUALIFIED_ISOLATED':
+            control['lanes']['COMMITS']=pending;cs='QUALIFIED'
+        na=advance_archive(arc,core,nc,{},dict(boundaries={}),at)
+        if outcomes.get('RELEASES')=='QUALIFIED_ISOLATED':
+            na['lanes']['RELEASES']=release_archive
+            advance_control(control['lanes']['RELEASES'],release.cfg,pin(release.cfg))
+            journal=new_journal
+            metadata['schema']=V2
+            rs='QUALIFIED'
+        v=c.unseal(result[STATE])
+        result[STATE]=c.seal(dict(v,mc01_prospective=na))
+        _,rx,*_=read_i4(result,c)
+        records=deepcopy(cu['receipts'])
+        for o in rx['origins']['COMMITS'].values():
+            k=o['proof']['receipt']
+            if k not in records:records[k]=capture.rows[k]
+            public_receipt(o,records)
+        out=durable(pack(result,dict(cu,receipts=records),r,journal,control),metadata)
+        return out,cs if rs is None else cs+' RELEASES_'+rs
+    return assemble if defer else assemble()
 
 def authenticated_context(event,e,run,workflow_bytes):
     require(e.get('RECOVERY_MODE')=='live','A2 runtime is LIVE-compatible; isolated paths remain separate')
@@ -223,6 +295,7 @@ class Port:
         if remote:require(base.address==URL,'writer exact provider')
         else:require(Path(base.address).is_absolute() and Path(base.address).is_dir() and not Path(base.address).is_symlink(),'local qualification target')
         self.base=base;self.guard=guard;self.ref=base.ref
+        self.cas_guard=None
     def head(self):return self.base.head()
     def current(self):return self.base.current()
     def read(self,h):return self.base.read(h)
@@ -230,7 +303,7 @@ class Port:
     def save(self,expected,files):
         if self.ref==STORAGE:read_runtime(files)
         else:RecoveryCodec().validate(files[SNAPSHOT],sha(files[SNAPSHOT]))
-        self.guard();return self.base.save(expected,files)
+        self.guard();return self.base.save(expected,files,before_push=self.cas_guard)
 
 def publish(storage,output,h):
     files=storage.read(h);read_runtime(files);c=RecoveryCodec();p=c.unseal(files[STATE]);new=publish_successor(storage,output,h,files[SNAPSHOT],p)
@@ -263,20 +336,81 @@ def intake(event,e,services):
     prepared=prepare(legacy,seed,auth,ap,tr,None if full else notice,catalog,at,standing=standing,signatures=signatures,workflow=wf)
     out=prepared;status='LEGACY'
     def current_control():return services.control(e)[1]==cp and cp is not None
+    release=None
+    release_requested=bool(e.get('MC01_RELEASES_CONTROL_SHA256'))
+    if meta is not None and release_requested:
+        try:release=services.releases(e)
+        except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException):pass
+    # Resolve at most one outstanding mutation. This path has only the source reader.
+    if release is not None and meta['schema']==V2:
+        journal=read_runtime(files)[3][6]
+        pending=[(key,item) for key,item in journal['intents'].items()
+                 if item['attempt'] and item['resolution'] is None and key not in journal['conflicts']]
+        if pending:
+            key,item=sorted(pending)[0]
+            try:
+                recovered,_=release.journal(storage,output,at,'resolve',item['origin']['authorization']['repository'],key)
+            except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException):
+                recovered=tip
+            # Any intermediate CAS must have changed only RELEASES custody.
+            new_tip,new_files=storage.current()
+            require(recovered==new_tip,'concurrent central journal write')
+            previous=RecoveryCodec().unseal(files[STATE]);updated=RecoveryCodec().unseal(new_files[STATE])
+            require(new_files[SNAPSHOT]==files[SNAPSHOT] and all(updated[k]==v for k,v in previous.items()
+                    if k not in (KEY,RK)),'unrelated state advanced during recovery')
+            if new_tip!=tip:
+                expected=deepcopy(previous[KEY]);expected['control']['lanes']['RELEASES']=updated[KEY]['control']['lanes']['RELEASES']
+                require(updated[KEY]==expected,'concurrent control change')
+            tip,files=new_tip,new_files
+    def control_state():
+        release_ok=not release_requested
+        if release is not None:
+            try:
+                release.fresh()
+                release_ok=release.active_at(at)==release.active_at(release.clock())
+            except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException):release_ok=False
+        return ctl is None or current_control(),release_ok
+
+    nc=RecoveryCodec().read(prepared)
+    assemble=None
     if migrating:
         try:
-            require(current_control(),'migration control drift');out=migration(files,prepared,tip,oh,ctl,cp,material,at,e,services.native());status='MIGRATED_ZERO'
+            require(current_control(),'migration control drift')
+            out=migration(files,prepared,tip,oh,ctl,cp,material,at,e,services.native());status='MIGRATED_ZERO'
         except (ValueError,TypeError,KeyError,OSError,TimeoutError,RecursionError):out=prepared;status='MIGRATION_HOLD'
+        services.before_save(nc,standing,full,notice)
+        if not control_state()[0]:out=prepared;status='MIGRATION_HOLD_CONTROL_DRIFT'
     elif meta is not None:
-        out,status=project_runtime(files,prepared,at,e,ctl,material,services.native(),notice is None)
-    # Final independent control read. On drift discard all newly projected
-    # COMMITS work but retain the valid ordinary prepare; no second acquisition.
-    services.before_save(read_runtime(out)[0],standing,full,notice)
-    if ctl is not None and not current_control():
-        if meta is None:out=prepared;status='MIGRATION_HOLD_CONTROL_DRIFT'
-        else:out,_=project_runtime(files,prepared,at,e,None,None,None,notice is None);status='HOLD_CONTROL_DRIFT'
+        assemble=project_runtime(files,prepared,at,e,ctl,material,services.native(),notice is None,release,defer=True)
+        services.before_save(nc,standing,full,notice)
+    else:
+        services.before_save(nc,standing,full,notice)
     require(storage.head()==tip and output.head()==oh,'refs moved before CAS')
-    h=storage.save(tip,out);require(storage.current()==(h,out),'state CAS readback')
+    if assemble is None:
+        h=storage.save(tip,out)
+    else:
+        class LaneDrift(Exception):
+            pass
+        admitted=list(control_state())
+        def check_cas():
+            fresh=control_state()
+            if any(was and not now_ok for was,now_ok in zip(admitted,fresh)):
+                admitted[:]=[was and now_ok for was,now_ok in zip(admitted,fresh)]
+                raise LaneDrift()
+        storage.cas_guard=check_cas
+        try:
+            # At most two lanes can be removed. No second native collection
+            # or mutation retry: LaneDrift is raised only before git push.
+            while True:
+                out,status=assemble(*admitted)
+                try:
+                    h=storage.save(tip,out)
+                    break
+                except LaneDrift:
+                    require(storage.head()==tip and output.head()==oh,'shared CAS moved')
+        finally:
+            storage.cas_guard=None
+    require(storage.current()==(h,out),'state CAS readback')
     if e['RECOVERY_MODE']=='live':h=publish(storage,output,h)
     return h,status
 
@@ -338,6 +472,20 @@ def hosted(event,e):
             def control(self,e):return read_control(e)
             def native(self):
                 t=x2_trust();return DynamicRest(t,pin(t),api_version='2022-11-28',live=True,token=lambda:token)
+            def releases(self,e):
+                from mc01_prod_source import Api, OriginalProofs
+                from mc01_release_transport import ReleaseRest
+                from mc01_adapters import LOCATORS
+                bundle=read_release_control(e,get_json)
+                expected=e['MC01_RELEASES_CONTROL_SHA256']
+                reader=e['MC01_RELEASES_SOURCE_READ_TOKEN']
+                require(reader not in (token,e['MC01_CONTROL_READ_TOKEN']),'separate source reader')
+                transport=ReleaseRest(list(LOCATORS.values()),budget=300,api_version='2022-11-28',
+                                      live=True,token=lambda:reader,min_remaining=50)
+                proofs=OriginalProofs(Api(reader,read_only=True),reader,Api(token,read_only=True),token,transport)
+                def fresh():return pin(read_release_control(e,get_json))
+                return ReleaseLane(bundle,expected,fresh,transport,proofs,runtime_args(e,self.native()),self.clock)
+
             def observation(self,a,ap,standing,at):
                 tr=Rest([v[0] for v in DES_REGISTRY_CANDIDATE.values()],budget=180,api_version='2022-11-28',live=True,token=lambda:token,max_bytes=8*1024*1024,min_remaining=100)
                 directory=Path(e['RECOVERY_DES_DIRECTORY']).resolve();self.catalog_head,cat=load_catalog(directory,a['des_head'],git,token)

@@ -34,6 +34,8 @@ def acquire(adapter,intent,proofs,at):
         if run['run_attempt']!=1:run=adapter.get(path+'/attempts/1').body
         require(run['id']==listed['id'] and run['created_at']==listed['created_at'] and run['head_sha']==auth['target'],'attempt drift')
         if run['actor']['id']!=c['executor']:continue
+        if c.get('scope')=='PRODUCTIVE':
+            require(run['conclusion']=='success','original productive run failed')
         refs=run.get('referenced_workflows') or []
         require(run['workflow_id']==int(c['receipt_workflow']) and run['path']==c['receipt_caller'] and
                 run['event']=='release' and run['run_attempt']==1 and run['status']=='completed' and

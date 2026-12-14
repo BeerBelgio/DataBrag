@@ -15,9 +15,24 @@ def empty():return dict(schema=SCHEMA,intents={},conflicts={},alternatives={})
 
 def request_key(r,draft):return group(r,'release-intent',draft)
 
+PRODUCT_CONFIG = 'mc01-controlled-source/1'
+
+def productive_config(c):
+    fields = set('schema scope repository boundary authority verifier scope_pin bootstrap_pin denied_pin workflow_sha workflow_id dispatch_workflow_sha256 dispatch_branch receipt_ref receipt_verifier receipt_workflow receipt_caller receipt_caller_sha256 receipt_reusable receipt_job executor start expires'.split())
+    return (set(c) == fields and c['schema'] == PRODUCT_CONFIG and c['scope'] == 'PRODUCTIVE'
+            and c['repository'] in SOURCES and all(digest(c[k]) for k in
+                ('boundary','authority','verifier','scope_pin','bootstrap_pin','denied_pin','dispatch_workflow_sha256','receipt_verifier','receipt_caller_sha256'))
+            and oid(c['receipt_ref']) and oid(c['workflow_sha']) and native_id(c['receipt_workflow'])
+            and native_id(c['workflow_id']) and c['dispatch_branch']=='main'
+            and c['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml'
+            and c['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml'
+            and c['receipt_job']=='receipt / receipt' and type(c['executor']) is int
+            and c['executor']>0 and c['executor']!=OWNER and utc(c['start'])<utc(c['expires']))
+
 def auth_checked(a,ap,config,cp,at):
     checked(config,cp);checked(a,ap)
-    require(config['schema']=='mc01-rb-isolated-config/1' and config['scope']=='ISOLATED_ONLY' and
+    isolated = config['schema']=='mc01-rb-isolated-config/1' and config['scope']=='ISOLATED_ONLY'
+    require((isolated or productive_config(config) and digest(a.get('draft_digest'))) and
             bool(source_locator(config)) and bool(control_identity(config)) and digest(config['boundary']) and digest(config['authority']) and
             digest(config['verifier']) and digest(config['scope_pin']) and digest(config['bootstrap_pin']) and digest(config['denied_pin']) and oid(config['workflow_sha']) and native_id(config['workflow_id']) and digest(config['dispatch_workflow_sha256']) and config['dispatch_branch']=='main' and oid(config['receipt_ref']) and digest(config['receipt_verifier']) and native_id(config['receipt_workflow']) and config['receipt_caller']=='.github/workflows/mc01-controlled-receipt.yml' and config['receipt_reusable']=='.github/workflows/mc01-controlled-receipt-v1.yml' and config['receipt_job']=='receipt / receipt' and
             type(config['executor']) is int and config['executor']>0 and config['executor']!=OWNER and
@@ -151,6 +166,7 @@ def dispatch(storage,k,port,at):
     local(storage);tip,files=storage.current();inner,_,j=read_rb(files);i=j['intents'][k]
     if i['attempt'] is not None or i['resolution'] is not None or k in j['conflicts']:return 'RECONCILE_ONLY'
     o=i['origin'];a=o['authorization'];c=o['config']
+    require(c['scope']=='ISOLATED_ONLY' and c['schema']=='mc01-rb-isolated-config/1','isolated publisher configuration')
     auth_checked(a,o['authorization_pin'],c,o['config_pin'],at)
     require_sealed(inner,c,j)
     from mc01_rb_b2 import no_overlap

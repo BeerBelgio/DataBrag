@@ -45,7 +45,7 @@ class Segments(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def test_exact_workflow_and_production_guard(self):
-        raw=Path(rt.WF).read_bytes();self.assertEqual(hashlib.sha256(raw).hexdigest(),'801c136dc63cdeb9c4c9f6cfe4b6bcb14882918802e1f21b4afdf1062ffc9af4')
+        raw=Path(rt.WF).read_bytes();self.assertEqual(hashlib.sha256(raw).hexdigest(),'85672b42cf020eb4f7a3906f005ee4dfb9fbb127ed6a03b6295ff7da8fa6d92f')
         self.assertIn(b'group: databrag-recovery-storage\n  queue: max\n  cancel-in-progress: false',raw)
         self.assertIn(b'github.ref == \'refs/heads/main\'',raw)
         self.assertIn(b'python3 -B mc01_prod_runtime.py',raw)
