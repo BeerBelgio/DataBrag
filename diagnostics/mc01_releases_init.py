@@ -80,28 +80,154 @@ def exact_services(root, rt, token, get):
 
 
 @contextlib.contextmanager
-def guarded_http(reader, report):
-    """One exact GET, with the original HTTP client and response parser."""
-    original = http.client.HTTPSConnection
-    class Guard(original):
-        def __init__(self, host, port=None, *args, **kwargs):
-            require(host == 'api.github.com' and port in (None, 443))
-            super().__init__(host, port, *args, **kwargs)
-        def request(self, method, url, body=None, headers=None, *, encode_chunked=False):
-            require(report['request_count'] == 0 and method == 'GET' and url == CONTROL_PATH and body is None and not encode_chunked)
-            require(headers is not None and headers.get('Authorization') == 'Bearer ' + reader)
-            report['request_count'] += 1
-            return super().request(method, url, body, headers, encode_chunked=encode_chunked)
-        def getresponse(self, *args, **kwargs):
-            response = super().getresponse(*args, **kwargs)
-            report['http_status'] = int(response.status)
-            report['retry_after_present'] = bool(response.getheader('Retry-After'))
-            return response
-    with patch.object(http.client, 'HTTPSConnection', Guard):
+def guarded_http(reader, report, *, allowed=None, limit=1, key='request_count'):
+    """Patch methods IN PLACE: keep the real HTTPSConnection class identity.
+
+    No alternate host, proxy tunnel, request body, redirect or write. Each
+    phase has its own token, explicit path allowlist and request budget.
+    """
+    cls = http.client.HTTPSConnection
+    init, request, response = cls.__init__, cls.request, cls.getresponse
+    allowed = allowed or (lambda path: path == CONTROL_PATH)
+    def checked_init(self, host, port=None, *args, **kwargs):
+        require(host == 'api.github.com' and port in (None, 443))
+        init(self, host, port, *args, **kwargs)
+    def checked_request(self, method, url, body=None, headers=None, *, encode_chunked=False):
+        require(self.host == 'api.github.com' and self.port == 443 and not self._tunnel_host)
+        require(report[key] < limit and method == 'GET' and allowed(url) and body is None and not encode_chunked)
+        require(headers is not None and headers.get('Authorization') == 'Bearer ' + reader)
+        report[key] += 1
+        return request(self, method, url, body, headers, encode_chunked=encode_chunked)
+    def checked_response(self, *args, **kwargs):
+        r = response(self, *args, **kwargs)
+        if key == 'request_count':
+            report['http_status'] = int(r.status)
+            report['retry_after_present'] = bool(r.getheader('Retry-After'))
+        else:
+            report['source_last_http_status'] = int(r.status)
+            require(not r.getheader('Retry-After'))
+        return r
+    with contextlib.ExitStack() as stack:
+        for name, fn in [('__init__', checked_init), ('request', checked_request), ('getresponse', checked_response)]:
+            stack.enter_context(patch.object(cls, name, fn))
         yield
 
 
-def diagnose(root, e, *, get_override=None):
+SOURCE_LIMIT = 1500
+
+
+def source_allowed(path, registry, configs):
+    if path == '/user':
+        return True
+    for rid, name in registry.items():
+        base = '/repos/' + name
+        if path == base:
+            return True
+        if not path.startswith(base + '/'):
+            continue
+        tail = path[len(base):]
+        if tail == '/git/ref/heads/main':
+            return True
+        if re.fullmatch(r'/(?:releases|git/matching-refs/tags|tags)\?per_page=100&page=(?:[1-9]|1[0-9]|20)', tail):
+            return True
+        if re.fullmatch(r'/git/tags/[a-f0-9]{40}', tail):
+            return True
+        if configs is not None:
+            c = configs[rid]
+            if tail in ('/actions/workflows/' + str(c['receipt_workflow']),
+                        '/actions/workflows/' + str(c['receipt_workflow']) + '/runs?per_page=1&page=1&status=success'):
+                return True
+            if re.fullmatch(re.escape('/contents/' + c['receipt_caller'] + '?ref=') + r'[a-f0-9]{40}', tail):
+                return True
+    return False
+
+
+def source_probe(reader, report, configs=None):
+    """Strict R2 scan twice, no seal/admission, no private payload output.
+
+    configs=None is reserved for independent owner inventory comparison.
+    Successful public GETs do NOT prove token grant scope or draft visibility.
+    """
+    from mc01_milestones import REGISTRY
+    from mc01_milestone_native import stable_scan
+    from mc01_prod_source import Api, OriginalProofs
+    from mc01_candidate import pin
+    report.update(source_request_count=0, source_last_http_status=None,
+                  source_stage='IDENTITY', source_identity=False,
+                  source_inventory_stable=False, source_workflows_checked=0,
+                  source_zero_drafts=None, source_inventory_digest=None,
+                  source_receipt_runs_checked=0, source_log_redirects_checked=0,
+                  source_no_successful_receipt=0, source_log_probe_unavailable=0)
+    derived = set()  # only exact run/job paths derived from validated native metadata
+    with guarded_http(reader, report, allowed=lambda p: p in derived or source_allowed(p, REGISTRY, configs),
+                      limit=SOURCE_LIMIT, key='source_request_count'):
+        api = Api(reader, read_only=True, budget=SOURCE_LIMIT)
+        who, _ = api.request('GET', '/user')
+        require(who.get('id') == 310602177 and who.get('login', '').lower() == 'beerbelgio')
+        report['source_identity'] = True
+        report['source_stage'] = 'STRICT_INVENTORY'
+        inv = stable_scan(api, draft_visibility=True)
+        report['source_inventory_stable'] = True
+        report['source_zero_drafts'] = not any(r['draft'] for v in inv['sources'].values() for r in v['releases'])
+        require(report['source_zero_drafts'])  # zero window only; do not emit draft-derived digest
+        if configs is not None:
+            require(set(configs) == set(REGISTRY))
+            report['source_stage'] = 'WORKFLOW_READBACK'
+            for rid, name in sorted(REGISTRY.items()):
+                c = configs[rid]; base = '/repos/' + name
+                w, _ = api.request('GET', base + '/actions/workflows/' + str(c['receipt_workflow']))
+                require(str(w['id']) == str(c['receipt_workflow']) and w['state'] == 'active' and w['path'] == c['receipt_caller'])
+                head = inv['sources'][rid]['head']
+                require(sha(OriginalProofs._blob(api, name, head, c['receipt_caller'])) == c['receipt_caller_sha256'])
+                current, _ = api.request('GET', base + '/git/ref/heads/main')
+                require(current['ref'] == 'refs/heads/main' and current['object']['type'] == 'commit' and current['object']['sha'] == head)
+                report['source_workflows_checked'] += 1
+                report['source_stage'] = 'RECEIPT_LOG_ACCESS'
+                # Probe an existing successful original receipt if available.
+                # Do not follow the signed log redirect or inspect log contents.
+                runs, _ = api.request('GET', base + '/actions/workflows/' + str(c['receipt_workflow']) + '/runs?per_page=1&page=1&status=success')
+                require(type(runs['total_count']) is int and runs['total_count'] >= 0 and type(runs['workflow_runs']) is list and len(runs['workflow_runs']) <= 1)
+                report['source_receipt_runs_checked'] += 1
+                if runs['total_count'] == 0:
+                    require(not runs['workflow_runs'])
+                    report['source_no_successful_receipt'] += 1
+                else:
+                    require(len(runs['workflow_runs']) == 1)
+                    run = runs['workflow_runs'][0]
+                    require(type(run['id']) is int and run['id'] > 0 and str(run['workflow_id']) == str(c['receipt_workflow']) and run['event'] == 'release' and run['status'] == 'completed' and run['conclusion'] == 'success' and str(run['repository']['id']) == rid)
+                    jp = base + '/actions/runs/' + str(run['id']) + '/jobs?per_page=100&page=1'
+                    derived.add(jp)
+                    try:
+                        jobs, _ = api.request('GET', jp)
+                    finally:
+                        derived.remove(jp)
+                    require(type(jobs['total_count']) is int and 0 <= jobs['total_count'] <= 100 and len(jobs['jobs']) == jobs['total_count'])
+                    selected = [j for j in jobs['jobs'] if j['name'] == c['receipt_job'] and j['conclusion'] == 'success']
+                    require(len(selected) == 1 and type(selected[0]['id']) is int and selected[0]['id'] > 0 and selected[0]['run_id'] == run['id'])
+                    lp = base + '/actions/jobs/' + str(selected[0]['id']) + '/logs'
+                    derived.add(lp)
+                    try:
+                        conn = http.client.HTTPSConnection('api.github.com', timeout=20)
+                        try:
+                            conn.request('GET', lp, headers={'Authorization':'Bearer '+reader,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'DataBrag-FIX01'})
+                            reply = conn.getresponse()
+                            if reply.status in (404,410):
+                                # Retention/visibility ambiguity is NOT a successful grant proof.
+                                report['source_log_probe_unavailable'] += 1
+                            else:
+                                require(reply.status == 302 and isinstance(reply.getheader('Location'),str) and reply.getheader('Location').startswith('https://'))
+                                report['source_log_redirects_checked'] += 1
+                        finally:
+                            conn.close()
+                    finally:
+                        derived.remove(lp)
+                report['source_stage'] = 'WORKFLOW_READBACK'
+        report['source_inventory_digest'] = pin(inv)
+        report['source_stage'] = 'PASS'
+    return report
+
+
+def diagnose(root, e, *, get_override=None, check_source=False):
     """Run exact Services.milestones and native methods with stage wrappers.
     get_override exists exclusively for local synthetic tests; CLI never uses it.
     """
@@ -109,6 +235,7 @@ def diagnose(root, e, *, get_override=None):
     import mc01_prod_milestone as ms
     import mc01_prod_source as source
     import mc01_release_transport as release
+    import mc01_milestone_native  # preload original Api class before constructor instrumentation
     control, reader, central = (e.get(k, '') for k in ('MC01_CONTROL_READ_TOKEN', 'MC01_RELEASES_SOURCE_READ_TOKEN', 'GH_TOKEN'))
     report = {'status': 'FAIL_INIT', 'failure_stage': None, 'stages': {}, 'lane_constructed': False,
               'request_count': 0, 'http_status': None, 'retry_after_present': None,
@@ -181,6 +308,10 @@ def diagnose(root, e, *, get_override=None):
             require(isinstance(lane, original_lane))
             report['lane_constructed'] = True
         report['status'] = 'PASS_CONSTRUCTOR_ONLY'
+        if check_source:
+            report['status'] = 'FAIL_SOURCE_PROBE'
+            stage('SOURCE_PROBE', source_probe, reader, report, lane.b['configs'])
+            report['status'] = ('HOLD_SOURCE_LOG_UNAVAILABLE' if report['source_log_probe_unavailable'] else 'PASS_CONSTRUCTOR_SOURCE_READBACK')
     except Exception:
         if report['failure_stage'] is None:
             report['failure_stage'] = 'DIAGNOSTIC_GUARD'
@@ -196,7 +327,7 @@ def hosted_context(env):
 
 
 def main():
-    result = {'status': 'BLOCKED', 'failure_stage': 'CLI_GUARD', 'scope': 'CONSTRUCTOR_ONLY_NO_CREDIT'}
+    result = {'status': 'BLOCKED', 'failure_stage': 'CLI_GUARD', 'scope': 'FIX01_READ_ONLY_NO_CREDIT'}
     try:
         require(len(sys.argv) == 3 and sys.argv[1] in ('--verify', '--hosted'))
         mode, root = sys.argv[1], Path(sys.argv[2]).resolve()
@@ -217,9 +348,10 @@ def main():
             sys.path.insert(0, str(root)); os.chdir(root)
             # No provider stdout/stderr can enter the job log.
             with open(os.devnull, 'w') as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-                result.update(diagnose(root, e))
+                result.update(diagnose(root, e, check_source=True))
             result['historical_secret_equivalence'] = 'NOT_PROVEN'
-            result['source_api_scope'] = 'NOT_TESTED_BY_CONSTRUCTOR'
+            result['source_api_scope'] = 'READBACK_ONLY_GRANTS_OWNER_ATTESTATION_REQUIRED'
+            result['positive_draft_visibility'] = 'NOT_PROVEN_ZERO_WINDOW'
     except Exception:
         pass
     print('MC01_RELEASES_INIT_DIAGNOSTIC ' + json.dumps(result, sort_keys=True, separators=(',', ':')))
