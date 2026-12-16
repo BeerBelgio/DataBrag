@@ -7,9 +7,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from mc01_candidate import OWNER,checked,oid,pin,require,utc
 from mc01_milestones import REGISTRY
-from mc01_prod_milestone import Lane, CONTROL_ENV, compatibility, read_control
+from mc01_prod_milestone import Lane, CONTROL_ENV, compatibility, read_control, active
 from mc01_prod_source import (Api, Source, SourcePublisher, OriginalProofs, owner_receipt, source_event,
-                              IndexDraftApi, IndexDraftSource, INDEX_DRAFT_REPOSITORY)
+                              MilestoneDraftApi, MilestoneDraftSource)
 from mc01_rb_authorization import PATH, LABEL
 from mc01_rb_intents import MILESTONE_RECEIPT, request_key
 from mc01_release_transport import ReleaseRest
@@ -79,21 +79,22 @@ def lane(e,sa,proofs,b):
                 dict(candidate_head=e['RECOVERY_DB_HEAD'],workflow_pin=e['RECOVERY_RUNTIME_WORKFLOW_SHA256'],isolated_root=rt.ISO_ROOT),now)
 
 
-def index_publish(event,r):
-    return r==INDEX_DRAFT_REPOSITORY and event['inputs']['operation']=='PUBLISH'
-
-
-def index_draft_api(e,token_name):
-    token=e[token_name]
+def draft_api(e,token_name,r):
+    token=e.get(token_name)
     require(token and token not in (e['GH_TOKEN'],e['MC01_RELEASES_SOURCE_READ_TOKEN'],
-                                   e['MC01_CONTROL_READ_TOKEN']),'distinct INDEX draft capability')
-    return IndexDraftApi(token)
+                                   e['MC01_CONTROL_READ_TOKEN']),'distinct milestone draft capability')
+    return MilestoneDraftApi(token,r)
 
 
 def authorization_context(event,e):
     ca,sa,proofs=proof_readers(e);b=read_control(e,rt.get_json);r,c=producer_context(event,e,ca,b,'authorize');l=lane(e,sa,proofs,b)
     _,files=public_checkpoint(ca);base,s=compatibility(files);require(s is not None,'seal before authorization')
-    l.admit(base,s,now());require(l.ready(r),'source readiness')
+    l.admit(base,s,now());require(active(b,now()) and l.ready(r),'source readiness')
+    if event['inputs']['operation']=='PUBLISH':
+        require(not s['journal']['conflicts'] and
+                all(i['resolution'] is not None for i in s['journal']['intents'].values()) and
+                all(i['resolution']['status']!='PUBLISHED' or k in s['adopted']
+                    for k,i in s['journal']['intents'].items()),'reconcile prior milestone before mint')
     return ca,sa,proofs,b,r,c,l
 
 
@@ -101,16 +102,18 @@ def authorize_preflight(event,e):
     # Check original owner context, pinned bytes, durable state and readiness
     # before the workflow requests the App token. No journal or source write.
     _,_,_,_,r,_,_=authorization_context(event,e)
-    require(index_publish(event,r),'INDEX PUBLISH draft preflight only')
-    print('MC01_INDEX_DRAFT_PREFLIGHT_PASS',flush=True)
+    require(event['inputs']['operation']=='PUBLISH','PUBLISH draft preflight only')
+    require(not e.get('MC01_MILESTONE_DRAFT_TOKEN'),'no App capability before preflight')
+    with open(e['GITHUB_OUTPUT'],'a') as f:f.write('repository='+REGISTRY[r].split('/')[1]+'\n')
+    print('MC01_MILESTONE_DRAFT_PREFLIGHT_PASS',flush=True)
 
 
 def authorize(event,e):
     _,sa,_,b,r,c,l=authorization_context(event,e)
-    if index_publish(event,r):
-        src=IndexDraftSource(index_draft_api(e,'MC01_INDEX_DRAFT_TOKEN'),r,c)
+    if event['inputs']['operation']=='PUBLISH':
+        src=MilestoneDraftSource(draft_api(e,'MC01_MILESTONE_DRAFT_TOKEN',r),r,c)
     else:
-        require(not e.get('MC01_INDEX_DRAFT_TOKEN'),'unexpected INDEX draft capability')
+        require(not e.get('MC01_MILESTONE_DRAFT_TOKEN'),'unexpected milestone draft capability')
         src=Source(sa,r,c)
     a=owner_receipt(event,src,e['GITHUB_RUN_ID'],c['workflow_id'],b['candidate'],OWNER,now())
     from mc01_rb_intents import auth_checked
@@ -143,10 +146,9 @@ def publish(event,e):
             _,status=l.journal(storage,output,now(),'cancel',r,request_key(r,auth['draft']),cancel_run=e['GITHUB_RUN_ID'])
             print('MC01_MILESTONE_CANCEL '+status,flush=True);return
         token=e['MC01_RELEASES_PUBLISH_TOKEN'];require(token and token not in (e['GH_TOKEN'],e['MC01_RELEASES_SOURCE_READ_TOKEN'],e['MC01_CONTROL_READ_TOKEN']),'distinct publisher capability')
-        if index_publish(event,r):
-            # Keep original job-log proof and ordinary inventory on FIX01.
-            # Only the two journal draft readbacks use the scoped GET facade.
-            proofs.index_draft_api=index_draft_api(e,'MC01_RELEASES_PUBLISH_TOKEN')
+        # Original job-log proofs and inventory keep the independent reader.
+        # Only the two journal draft readbacks use the scoped GET facade.
+        proofs.draft_api=draft_api(e,'MC01_RELEASES_PUBLISH_TOKEN',r)
         _,key=l.journal(storage,output,now(),'intent',r,e['GITHUB_RUN_ID'])
         # The B2 original attempt CAS precedes this one-shot capability. Any
         # ambiguity is left durable and ordinary Intake is read-only recovery.

@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 from mc01_candidate import OWNER, pin
 from mc01_prod_source import (Api, Source, SourcePublisher, IndexDraftApi, IndexDraftSource,
-                              OriginalProofs, owner_receipt, INDEX_DRAFT_REPOSITORY as R,
+                              OriginalProofs, MilestoneDraftApi, MilestoneDraftSource, owner_receipt, INDEX_DRAFT_REPOSITORY as R,
                               INDEX_DRAFT_LOCATOR as NAME)
 from mc01_rb_intents import MILESTONE_CONFIG, MILESTONE_AUTH, draft_checked
 import mc01_milestone_hosted as hosted
@@ -103,31 +103,36 @@ class Visibility(unittest.TestCase):
 class HostedRouting(unittest.TestCase):
     def setUp(self):
         self.f=HTTPFixture();self.reader=self.f.ordinary();self.proofs=OriginalProofs(self.reader,'reader-fixture',self.reader,'central-fixture',None)
-        self.b={'candidate':HEAD};self.lane=Mock();self.env={'GH_TOKEN':'central-fixture','MC01_RELEASES_SOURCE_READ_TOKEN':'reader-fixture','MC01_CONTROL_READ_TOKEN':'control-fixture','MC01_INDEX_DRAFT_TOKEN':'app-fixture','MC01_RELEASES_PUBLISH_TOKEN':'app-fixture','GITHUB_RUN_ID':'99'}
+        self.b={'candidate':HEAD};self.lane=Mock();self.env={'GH_TOKEN':'central-fixture','MC01_RELEASES_SOURCE_READ_TOKEN':'reader-fixture','MC01_CONTROL_READ_TOKEN':'control-fixture','MC01_MILESTONE_DRAFT_TOKEN':'app-fixture','MC01_RELEASES_PUBLISH_TOKEN':'app-fixture','GITHUB_RUN_ID':'99'}
     def test_preflight_has_no_app_or_writer(self):
-        with patch.object(hosted,'authorization_context',return_value=(None,self.reader,self.proofs,self.b,R,CFG,self.lane)),patch.object(hosted,'index_draft_api') as app,patch.object(hosted,'ports') as ports:
-            hosted.authorize_preflight(EVENT,self.env);app.assert_not_called();ports.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.env['GITHUB_OUTPUT']=str(Path(tmp)/'out')
+            del self.env['MC01_MILESTONE_DRAFT_TOKEN']
+            with patch.object(hosted,'authorization_context',return_value=(None,self.reader,self.proofs,self.b,R,CFG,self.lane)),patch.object(hosted,'draft_api') as app,patch.object(hosted,'ports') as ports:
+                hosted.authorize_preflight(EVENT,self.env);app.assert_not_called();ports.assert_not_called()
+                self.assertEqual(Path(self.env['GITHUB_OUTPUT']).read_text(),'repository=index-html\n')
     def test_authorize_original_receipt_uses_app_and_no_writer(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.env['GITHUB_OUTPUT']=str(Path(tmp)/'out')
-            with patch.object(hosted,'authorization_context',return_value=(None,self.reader,self.proofs,self.b,R,CFG,self.lane)),patch.object(hosted,'index_draft_api',return_value=self.f.draft_api()),patch('mc01_rb_intents.auth_checked'),patch.object(hosted,'ports') as ports,patch.object(hosted,'now',return_value=AT):
+            with patch.object(hosted,'authorization_context',return_value=(None,self.reader,self.proofs,self.b,R,CFG,self.lane)),patch.object(hosted,'draft_api',return_value=MilestoneDraftApi('app-fixture',R,exchange=self.f.exchange)),patch('mc01_rb_intents.auth_checked'),patch.object(hosted,'ports') as ports,patch.object(hosted,'now',return_value=AT):
                 hosted.authorize(EVENT,self.env);ports.assert_not_called();self.lane.fresh.assert_called_once();self.assertIn('repository=index-html',Path(self.env['GITHUB_OUTPUT']).read_text())
     def test_credential_separation_no_fallback(self):
         for val in ('','reader-fixture','central-fixture','control-fixture'):
             with self.subTest(val=val):
-                self.env['MC01_INDEX_DRAFT_TOKEN']=val
-                with self.assertRaisesRegex(ValueError,'distinct INDEX'):hosted.index_draft_api(self.env,'MC01_INDEX_DRAFT_TOKEN')
+                self.env['MC01_MILESTONE_DRAFT_TOKEN']=val
+                with self.assertRaisesRegex(ValueError,'distinct milestone'):hosted.draft_api(self.env,'MC01_MILESTONE_DRAFT_TOKEN',R)
     def test_publish_routes_only_draft_proofs_to_app(self):
         from contextlib import nullcontext
         self.lane.journal.side_effect=[('storage','key'),('storage','status')]
-        with patch.object(hosted,'proof_readers',return_value=(None,self.reader,self.proofs)),patch.object(hosted,'read_control',return_value=self.b),patch.object(hosted,'producer_context',return_value=(R,CFG)),patch.object(hosted,'lane',return_value=self.lane),patch.object(hosted,'ports',return_value=nullcontext(('s','o'))),patch.object(hosted,'index_draft_api',return_value=self.f.draft_api()),patch.object(hosted,'now',return_value=AT):
+        with patch.object(hosted,'proof_readers',return_value=(None,self.reader,self.proofs)),patch.object(hosted,'read_control',return_value=self.b),patch.object(hosted,'producer_context',return_value=(R,CFG)),patch.object(hosted,'lane',return_value=self.lane),patch.object(hosted,'ports',return_value=nullcontext(('s','o'))),patch.object(hosted,'draft_api',return_value=MilestoneDraftApi('app-fixture',R,exchange=self.f.exchange)),patch.object(hosted,'now',return_value=AT):
             hosted.publish(EVENT,self.env)
-        self.assertIs(self.proofs.source_api,self.reader);self.assertIsInstance(self.proofs.index_draft_api,IndexDraftApi)
+        self.assertIs(self.proofs.source_api,self.reader);self.assertIsInstance(self.proofs.draft_api,MilestoneDraftApi)
         self.assertEqual([x.args[3] for x in self.lane.journal.call_args_list],['intent','attempt']);self.assertNotIn('publisher',self.lane.journal.call_args_list[0].kwargs);self.assertIsInstance(self.lane.journal.call_args_list[1].kwargs['publisher'],SourcePublisher)
     def test_workflow_and_intake_separation(self):
         p=Path('.github/workflows/mc01-controlled-publish.yml').read_text();i=Path('.github/workflows/recovery-intake.yml').read_text()
-        self.assertLess(p.index('mc01_milestone_hosted.py authorize_preflight'),p.index('id: index-draft'));self.assertLess(p.index('id: index-draft'),p.index('id: authorize\n'))
-        self.assertIn('repositories: index-html',p);self.assertIn('environment: ${{ inputs.source',p);self.assertNotIn('MC01_INDEX_DRAFT_TOKEN',i);self.assertNotIn('MC01_RELEASES_PUBLISHER_PRIVATE_KEY',i)
+        self.assertLess(p.index('mc01_milestone_hosted.py authorize_preflight'),p.index('id: milestone-draft'));self.assertLess(p.index('id: milestone-draft'),p.index('id: authorize\n'))
+        self.assertIn('repositories: ${{ steps.preflight.outputs.repository }}',p);self.assertIn("steps.preflight.outputs.repository != ''",p)
+        self.assertIn('environment: ${{ inputs.operation',p);self.assertNotIn('MC01_MILESTONE_DRAFT_TOKEN',i);self.assertNotIn('MC01_RELEASES_PUBLISHER_PRIVATE_KEY',i)
 
 
 class DurableIntegration(unittest.TestCase):
@@ -168,5 +173,84 @@ class DurableIntegration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'original owner/draft drift'):
             l.journal(t.t.svc.storage,t.t.svc.output,self.rb.ATTEMPT,'attempt',R,k,publisher=p)
         self.assertEqual(t.t.s.head(),before);self.assertIsNone(t.ms()['journal']['intents'][k]['attempt']);self.assertFalse(any(m=='PATCH' for m,_ in self.f.calls))
+
+
+class AllSources(unittest.TestCase):
+    def fixture(self,r,name):
+        f=HTTPFixture()
+        f.scope=[{'id':int(r),'full_name':name}]
+        newbase='/repos/'+name
+        def exchange(method,path,headers,data):
+            if path==newbase:
+                f.calls.append((method,path))
+                return 200,{},json.dumps(dict(id=int(r),full_name=name,archived=False,private=False,default_branch='main')).encode()
+            if path.startswith(newbase+'/'):
+                return f.exchange(method,BASE+path[len(newbase):],headers,data)
+            if path=='/installation/repositories?per_page=100&page=1':
+                return f.exchange(method,path,headers,data)
+            self.fail('unexpected transport path '+path)
+        return f,exchange
+
+    def test_all_eight_read_only_authorize_and_one_patch(self):
+        from mc01_milestones import REGISTRY
+        for r,name in REGISTRY.items():
+            with self.subTest(repository=name):
+                f,exchange=self.fixture(r,name)
+                f.row['prerelease']=r in ('1471968926','1472046653')
+                cfg=dict(CFG,repository=r)
+                event=deepcopy(EVENT);event['inputs']['source']=name
+                api=MilestoneDraftApi('app-fixture',r,exchange=exchange)
+                src=MilestoneDraftSource(api,r,cfg)
+                a=owner_receipt(event,src,'99','453830148',HEAD,OWNER,AT)
+                self.assertEqual(a['repository'],r)
+                self.assertEqual(a['draft_digest'],draft_checked(f.row,a))
+                self.assertEqual(a['prerelease'],f.row['prerelease'])
+                ordinary=Api('reader-fixture',read_only=True,exchange=exchange)
+                p=OriginalProofs(ordinary,'reader-fixture',ordinary,'central-fixture',None,draft_api=api)
+                self.assertEqual(draft_checked(p.draft(r,D,cfg),a),a['draft_digest'])
+                self.assertTrue(all(m=='GET' for m,_ in f.calls))
+                other=next(k for k in REGISTRY if k!=r)
+                before=len(f.calls)
+                with self.assertRaises(ValueError):api.request('GET','/repos/'+REGISTRY[other]+'/releases')
+                with self.assertRaises(ValueError):p.draft(other,D,dict(CFG,repository=other))
+                with self.assertRaises(ValueError):api.request('PATCH','/repos/'+name+'/releases/'+D)
+                self.assertEqual(len(f.calls),before)
+                publisher=SourcePublisher(Api('app-fixture',exchange=exchange),r,cfg)
+                publisher.publish(r,a,a['draft_digest'],lambda:self.assertTrue(f.row['draft']))
+                self.assertEqual(sum(m=='PATCH' for m,_ in f.calls),1)
+                self.assertEqual(publisher.source.published_digest(D,a),a['draft_digest'])
+                with self.assertRaises(ValueError):publisher.publish(r,a,a['draft_digest'],lambda:None)
+
+    def test_all_eight_reject_broad_or_wrong_app_scope(self):
+        from mc01_milestones import REGISTRY
+        for r,name in REGISTRY.items():
+            f,exchange=self.fixture(r,name)
+            other=next(k for k in REGISTRY if k!=r)
+            for scope in ([],[{'id':int(other),'full_name':REGISTRY[other]}],
+                          [{'id':int(r),'full_name':name},{'id':int(other),'full_name':REGISTRY[other]}]):
+                f.scope=scope
+                with self.subTest(repository=name,scope=scope):
+                    with self.assertRaises(ValueError):MilestoneDraftApi('app-fixture',r,exchange=exchange)
+
+    def test_all_eight_hosted_preflight_selects_exact_source(self):
+        from mc01_milestones import REGISTRY
+        for r,name in REGISTRY.items():
+            e=deepcopy(EVENT);e['inputs']['source']=name
+            with self.subTest(repository=name),tempfile.TemporaryDirectory() as tmp:
+                env={'GITHUB_OUTPUT':str(Path(tmp)/'out')}
+                with patch.object(hosted,'authorization_context',return_value=(None,None,None,None,r,None,None)),patch.object(hosted,'draft_api') as mint,patch.object(hosted,'ports') as ports:
+                    hosted.authorize_preflight(e,env)
+                    self.assertEqual(Path(env['GITHUB_OUTPUT']).read_text(),'repository='+name.split('/')[1]+'\n')
+                    mint.assert_not_called();ports.assert_not_called()
+                    env['MC01_MILESTONE_DRAFT_TOKEN']='unexpected'
+                    with self.assertRaises(ValueError):hosted.authorize_preflight(e,env)
+
+    def test_cancel_never_gets_temporary_draft_capability(self):
+        f=HTTPFixture();reader=f.ordinary();event=deepcopy(EVENT);event['inputs']['operation']='CANCEL'
+        env={'MC01_MILESTONE_DRAFT_TOKEN':'unexpected'}
+        with patch.object(hosted,'authorization_context',return_value=(None,reader,None,{'candidate':HEAD},R,CFG,Mock())),patch.object(hosted,'draft_api') as mint:
+            with self.assertRaises(ValueError):hosted.authorize_preflight(event,env)
+            with self.assertRaises(ValueError):hosted.authorize(event,env)
+            mint.assert_not_called()
 
 if __name__=='__main__':unittest.main()

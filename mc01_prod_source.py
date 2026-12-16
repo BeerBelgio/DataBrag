@@ -132,39 +132,42 @@ def release_receipt(event,j,run,sha,actor,at):
     return out
 
 
-# R2 draft visibility correction: the ordinary reader cannot see draft releases.
-# Limit the exceptional capability to INDEX; never give it to Intake/recovery.
+# R2 scoped draft visibility: the ordinary reader cannot see private drafts.
+# Bind the exceptional capability to exactly one registered source, never Intake/recovery.
 INDEX_DRAFT_REPOSITORY='1383674086'
 INDEX_DRAFT_LOCATOR='BeerBelgio/index-html'
 
-class IndexDraftApi(Api):
+class MilestoneDraftApi(Api):
     """GET-only application facade over a repository-scoped App token.
 
     This is not a reduction of the underlying GitHub token permissions. The
     protected publisher workflow and pinned code remain the trust boundary.
     """
-    def __init__(self,token,*,exchange=None,budget=150):
+    def __init__(self,token,repository,*,exchange=None,budget=150):
+        from mc01_milestones import REGISTRY
+        require(repository in REGISTRY,'registered draft source')
+        self.repository=repository;self.locator=REGISTRY[repository]
         super().__init__(token,exchange=exchange,budget=budget,read_only=True)
         granted,_=self.request('GET','/installation/repositories?per_page=100&page=1')
         require(type(granted['total_count']) is int and granted['total_count']==1
                 and [(str(x['id']),x['full_name']) for x in granted['repositories']]==
-                [(INDEX_DRAFT_REPOSITORY,INDEX_DRAFT_LOCATOR)],'exclusive INDEX draft token')
+                [(self.repository,self.locator)],'exclusive '+('INDEX' if repository==INDEX_DRAFT_REPOSITORY else 'milestone')+' draft token')
 
     def request(self,method,path,payload=None,*,allow_missing=False):
-        base='/repos/'+INDEX_DRAFT_LOCATOR
+        base='/repos/'+self.locator
         suffix=path[len(base):] if path.startswith(base) else None
         allowed=path=='/installation/repositories?per_page=100&page=1' or (
             suffix is not None and (suffix=='' or re.fullmatch(
                 r'/(?:releases(?:/[1-9][0-9]*)?|commits/[a-f0-9]{40}|git/ref/heads/main|git/ref/tags/[A-Za-z0-9_.%~-]+|git/tags/[a-f0-9]{40}|compare/[a-f0-9]{40}\.\.\.[a-f0-9]{40})|'
                 r'/releases(?:/[1-9][0-9]*/assets)?\?per_page=100&page=(?:[1-9]|1[0-9]|20)',suffix)))
-        require(method=='GET' and payload is None and allowed,'INDEX draft GET allowlist')
+        require(method=='GET' and payload is None and allowed,'milestone draft GET allowlist')
         return super().request(method,path,payload,allow_missing=allow_missing)
 
 
-class IndexDraftSource(Source):
+class MilestoneDraftSource(Source):
     def __init__(self,api,repo,config):
-        require(type(api) is IndexDraftApi and repo==INDEX_DRAFT_REPOSITORY
-                and milestone_config(config),'INDEX draft source scope')
+        require(type(api) in (MilestoneDraftApi,IndexDraftApi) and api.repository==repo
+                and milestone_config(config),'milestone draft source scope')
         super().__init__(api,repo,config)
 
     def draft(self,d):
@@ -172,21 +175,39 @@ class IndexDraftSource(Source):
         require(row['raw_target']==row['target_commitish'] and
                 self.get('/git/ref/tags/'+quote(row['tag_name'],safe=''),allow_missing=True) is None and
                 self.get('/git/ref/heads/main')['object']['sha']==row['target_commitish'],
-                'fresh INDEX draft target and absent tag')
+                'fresh '+('INDEX' if self.repo==INDEX_DRAFT_REPOSITORY else 'milestone')+' draft target and absent tag')
         return row
+
+
+# Compatibility for the frozen historical INDEX probe. Both wrappers use the
+# same implementation; new production routing uses the general facade.
+class IndexDraftApi(MilestoneDraftApi):
+    def __init__(self,token,*,exchange=None,budget=150):
+        super().__init__(token,INDEX_DRAFT_REPOSITORY,exchange=exchange,budget=budget)
+
+
+class IndexDraftSource(MilestoneDraftSource):
+    def __init__(self,api,repo,config):
+        require(type(api) is IndexDraftApi and repo==INDEX_DRAFT_REPOSITORY,
+                'INDEX draft source scope')
+        super().__init__(api,repo,config)
 
 
 class OriginalProofs:
     """Read-only original job artifacts. Control/custody and source read credentials stay separate."""
-    def __init__(self, source_api, source_credential, central_api, central_credential, transport, *, index_draft_api=None):
+    def __init__(self, source_api, source_credential, central_api, central_credential, transport, *, draft_api=None, index_draft_api=None):
         require(source_api.read_only and central_api.read_only,'proof readers')
         self.source_api=source_api
         self.central_api=central_api
         self.source_credential=source_credential
         self.central_credential=central_credential
         self.transport=transport
+        require(draft_api is None or index_draft_api is None,'one draft facade')
         require(index_draft_api is None or type(index_draft_api) is IndexDraftApi,
                 'explicit INDEX draft facade')
+        require(draft_api is None or type(draft_api) is MilestoneDraftApi,
+                'explicit milestone draft facade')
+        self.draft_api=draft_api
         self.index_draft_api=index_draft_api
 
     @staticmethod
@@ -231,6 +252,8 @@ class OriginalProofs:
         return preserved_receipt(adapter,job,label,job_token=token)
 
     def draft(self,r,d,config=None):
+        if self.draft_api is not None:
+            return MilestoneDraftSource(self.draft_api,r,config).draft(d)
         if self.index_draft_api is not None:
             return IndexDraftSource(self.index_draft_api,r,config).draft(d)
         return Source(self.source_api,r,config).draft(d)
