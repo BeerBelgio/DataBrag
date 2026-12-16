@@ -1,0 +1,49 @@
+name: DES28 multi-repository publisher isolated qualification
+on:
+  push:
+    branches: ['echo/des28-multi-repository-publisher']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/des28-multi-repository-publisher' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify native identity and read pinned public Git objects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 73155d314053fe4e2c8117ecaff5470895242cc2 HEAD
+          gh api --method GET "repos/BeerBelgio/DataBrag/actions/runs/$GITHUB_RUN_ID/attempts/1" |
+            jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" '.id==$run and .repository.id==1471968926 and .head_repository.id==1471968926 and .event=="push" and .head_branch=="echo/des28-multi-repository-publisher" and .head_sha==$sha and .run_attempt==1 and .path==".github/workflows/des28-multi-publisher-qualification.yml"'
+          mkdir "$RUNNER_TEMP/r1-input"
+          read_blob() {
+            gh api --method GET -H 'Accept: application/vnd.github.raw+json' "repos/BeerBelgio/DataBrag/contents/$1?ref=$2" > "$RUNNER_TEMP/r1-input/$3"
+          }
+          read_blob checkpoint.json b6ecb9243e8efef50c58a22e3a734a21b7e665bc state
+          read_blob snapshots/current.json b6ecb9243e8efef50c58a22e3a734a21b7e665bc snapshot
+          read_blob snapshots/current.json f6cedb88488b6884bf7db12b8421b3b22d11826f output
+          read_blob snapshots/current.json 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64 seed
+          cd "$RUNNER_TEMP/r1-input"
+          cmp snapshot output
+          echo 'c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079  seed' | sha256sum -c -
+      - name: Qualify runtime, consumer and local Git transactions
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          export R1_I10_DIR="$RUNNER_TEMP/r1-input" RECOVERY_SEED_FILE="$RUNNER_TEMP/r1-input/seed"
+          sha256sum --status -c SHA256SUMS.txt
+          python3 -B -m unittest -v test_mc01_index_draft_visibility test_mc01_prod_r2_persistent test_mc01_prod_r1.I10Reader test_mc01_prod_r1.Matrix.test_zero_receipt_recovery_replay test_mc01_prod_r1.PublisherTransport test_mc01_prod_r1.OriginalSourceReadiness test_mc01_prod_i4_fix01
+          echo "DES28_MULTI_PUBLISHER_ISOLATED_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT credit=0"

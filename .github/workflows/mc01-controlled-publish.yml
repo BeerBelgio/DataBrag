@@ -28,7 +28,7 @@ concurrency:
 jobs:
   authorize:
     if: github.repository_id == '1471968926' && github.actor_id == '310602177' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.RECOVERY_RUNTIME_VERSION == 'MC01-PROD-R2' && vars.RECOVERY_DB_HEAD == github.sha && vars.RECOVERY_MODE == 'live' && vars.RECOVERY_ALLOW_LIVE == 'yes' && vars.MC01_MILESTONE_CONTROL_SHA256 != ''
-    environment: ${{ inputs.source == 'BeerBelgio/index-html' && inputs.operation == 'PUBLISH' && 'recovery-milestone-publish' || 'recovery-databrag' }}
+    environment: ${{ inputs.operation == 'PUBLISH' && 'recovery-milestone-publish' || 'recovery-databrag' }}
     permissions:
       contents: read
       actions: read
@@ -42,8 +42,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify original INDEX authorization context before requesting App capability
-        if: inputs.source == 'BeerBelgio/index-html' && inputs.operation == 'PUBLISH'
+      - name: Verify original armed authorization context before requesting App capability
+        id: preflight
+        if: inputs.operation == 'PUBLISH'
         env:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_DB_HEAD: ${{ vars.RECOVERY_DB_HEAD }}
@@ -53,13 +54,13 @@ jobs:
           MC01_RELEASES_SOURCE_READ_TOKEN: ${{ secrets.MC01_RELEASES_SOURCE_READ_TOKEN }}
         run: python3 -B mc01_milestone_hosted.py authorize_preflight
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
-        id: index-draft
-        if: inputs.source == 'BeerBelgio/index-html' && inputs.operation == 'PUBLISH'
+        id: milestone-draft
+        if: inputs.operation == 'PUBLISH' && steps.preflight.outputs.repository != ''
         with:
           app-id: ${{ vars.MC01_RELEASES_PUBLISHER_APP_ID }}
           private-key: ${{ secrets.MC01_RELEASES_PUBLISHER_PRIVATE_KEY }}
           owner: BeerBelgio
-          repositories: index-html
+          repositories: ${{ steps.preflight.outputs.repository }}
           permission-contents: write
       - id: authorize
         env:
@@ -69,7 +70,7 @@ jobs:
           MC01_MILESTONE_CONTROL_SHA256: ${{ vars.MC01_MILESTONE_CONTROL_SHA256 }}
           MC01_CONTROL_READ_TOKEN: ${{ secrets.MC01_CONTROL_READ_TOKEN }}
           MC01_RELEASES_SOURCE_READ_TOKEN: ${{ secrets.MC01_RELEASES_SOURCE_READ_TOKEN }}
-          MC01_INDEX_DRAFT_TOKEN: ${{ steps.index-draft.outputs.token }}
+          MC01_MILESTONE_DRAFT_TOKEN: ${{ steps.milestone-draft.outputs.token }}
         run: python3 -B mc01_milestone_hosted.py authorize
   publish:
     needs: authorize
