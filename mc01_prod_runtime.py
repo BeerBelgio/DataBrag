@@ -546,4 +546,8 @@ def main():
         with open(e['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
             for k,v in dict(notify='yes',commit=h,pin=core['snapshot'],authority=core['authority'],standing=core['standing']).items():print(k+'='+v,file=f)
         print('Recovery runtime:',status,'storage readback',h)
-if __name__=='__main__':main()
+if __name__=='__main__':
+    # The journal deliberately requires the exact canonical Port class.
+    # Executing this file as __main__ must not construct a second Port type.
+    from mc01_prod_runtime import main as runtime_main
+    runtime_main()

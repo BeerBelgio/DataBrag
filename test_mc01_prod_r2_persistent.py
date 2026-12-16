@@ -79,6 +79,32 @@ class Persistent(unittest.TestCase):
         self.assertIn('MILESTONES_QUALIFIED',self.step(LATER)[1]);self.assertEqual(self.state()[1]['metrics']['RELEASES']['value'],23);s=self.ms();self.assertTrue(s['journal']['intents'][k]['resolution']['native']['prerelease']);self.assertEqual(len(s['adopted']),1)
         self.inv['sources'][r]['releases'][-1]['prerelease']=False
         self.step(LATER);self.assertEqual(self.state()[1]['metrics']['RELEASES']['value'],23);self.assertEqual(self.ms()['adopted'],s['adopted']);self.assertEqual(self.ms()['journal']['intents'][k],s['journal']['intents'][k])
+    def test_script_entrypoint_uses_canonical_runtime(self):
+        import runpy
+        from unittest.mock import patch
+        with patch.object(rt,'main') as entry:
+            runpy.run_path(str(Path(rt.__file__)),run_name='__main__')
+            entry.assert_called_once_with()
+
+    def test_pending_recovery_is_not_reported_qualified(self):
+        from unittest.mock import patch
+        k,a=self.begin(False);r=a['repository'];self.t.svc.at=rb.ATTEMPT
+        class P:
+            def publish(self,*args):args[-1]()
+        self.lane().journal(self.t.svc.storage,self.t.svc.output,rb.ATTEMPT,'attempt',r,k,publisher=P())
+        _,status=self.step(LATER)
+        self.assertIn('MILESTONES_HOLD_ORIGINAL',status)
+        self.assertIsNone(self.ms()['journal']['intents'][k]['resolution'])
+        self.assertEqual(self.state()[1]['metrics']['RELEASES']['value'],22)
+        with patch.object(self,'original',side_effect=ValueError('synthetic recovery fault')):
+            _,status=self.step(LATER)
+        self.assertIn('MILESTONES_HOLD_RECOVERY_EXCEPTION',status)
+        self.assertEqual(self.state()[1]['metrics']['RELEASES']['value'],22)
+        self.make_original(k,a)
+        _,status=self.step(LATER)
+        self.assertIn('MILESTONES_QUALIFIED',status)
+        self.assertEqual(self.state()[1]['metrics']['RELEASES']['value'],23)
+
     def test_control_drift_zero_and_pending(self):
         self.pin='e'*64;self.step(rb.ZERO);self.assertEqual(self.state()[1]['metrics']['RELEASES']['value'],19)
     def test_pilot_and_unbound_credit_rejected(self):
