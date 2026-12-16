@@ -337,12 +337,18 @@ def intake(event,e,services,notice,tip,files,oh,of):
         try:lane=services.milestones(e)
         except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException):pass
     # Recover at most one unresolved attempt, no publication capability.
+    recovery_hold=None
     if lane is not None and old is not None:
         pending=[(k,i) for k,i in old['journal']['intents'].items() if i['attempt'] and i['resolution'] is None and k not in old['journal']['conflicts']]
         if pending:
             k,i=sorted(pending)[0]
-            try:recovered,_=lane.journal(storage,output,at,'resolve',i['origin']['authorization']['repository'],k)
-            except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException):recovered=tip
+            try:
+                recovered,outcome=lane.journal(storage,output,at,'resolve',i['origin']['authorization']['repository'],k)
+                if outcome=='HOLD_ORIGINAL':recovery_hold='HOLD_ORIGINAL'
+            except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException) as exc:
+                recovered=tip;recovery_hold='HOLD_RECOVERY_EXCEPTION'
+                # Fixed stage and exception category only; never raw provider messages.
+                print('MC01 milestone recovery held:',type(exc).__name__,flush=True)
             nh,nf=storage.current();require(recovered==nh,'central journal changed unexpectedly')
             nb,ns=compatibility(nf);require(nb==base and nf[SNAPSHOT]==files[SNAPSHOT],'unrelated state advanced in recovery')
             preserve_state(old,ns);tip,files,old=nh,nf,ns
@@ -362,7 +368,10 @@ def intake(event,e,services,notice,tip,files,oh,of):
             if old is None:
                 require(notice is None and cs=='QUALIFIED','zero seal requires owner reconcile and COMMITS qualified')
                 candidate=lane.seal(ordinary,base,tip,oh,at);rs='SEALED_ZERO'
-            else:candidate,rs=lane.advance(ordinary,old,at)
+            else:
+                candidate,rs=lane.advance(ordinary,old,at)
+                if rs=='QUALIFIED' and any(i['attempt'] and i['resolution'] is None for i in candidate['journal']['intents'].values()):
+                    rs=recovery_hold or 'HOLD_PENDING'
         except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException,RecursionError):rs='HOLD'
     def finalize(ordinary,state):
         if state is None:return ordinary
