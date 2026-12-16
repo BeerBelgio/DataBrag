@@ -1,0 +1,116 @@
+name: MC01 reader and App capabilities (no credit)
+on:
+  workflow_dispatch:
+    inputs:
+      exact_head:
+        description: Reviewed and merged diagnostic head
+        required: true
+        type: string
+      provider_head:
+        required: true
+        type: string
+      commits_pin:
+        required: true
+        type: string
+      milestones_pin:
+        required: true
+        type: string
+env:
+  EXPECTED_PROVIDER_HEAD: ${{ inputs.provider_head }}
+  EXPECTED_COMMITS_PIN: ${{ inputs.commits_pin }}
+  EXPECTED_MILESTONES_PIN: ${{ inputs.milestones_pin }}
+permissions: {}
+concurrency:
+  group: databrag-recovery-storage
+  queue: max
+  cancel-in-progress: false
+jobs:
+  recovery:
+    if: github.repository_id == '1471968926' && github.actor_id == '310602177' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.exact_head == github.sha
+    environment: recovery-databrag
+    permissions: {contents: read, actions: read}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check Control Reader, consumer checkpoint and Intake validations
+        env:
+          CENTRAL: ${{ github.token }}
+          CONTROL_READER: ${{ secrets.MC01_CONTROL_READ_TOKEN }}
+          SOURCE_READER: ${{ secrets.MC01_RELEASES_SOURCE_READ_TOKEN }}
+          CHECK_MATERIAL: 'yes'
+          MC01_RUNTIME_MATERIAL_B64_1: ${{ secrets.MC01_RUNTIME_MATERIAL_B64_1 }}
+          MC01_RUNTIME_MATERIAL_B64_2: ${{ secrets.MC01_RUNTIME_MATERIAL_B64_2 }}
+          MC01_RUNTIME_MATERIAL_B64_3: ${{ secrets.MC01_RUNTIME_MATERIAL_B64_3 }}
+          MC01_RUNTIME_MATERIAL_B64_4: ${{ secrets.MC01_RUNTIME_MATERIAL_B64_4 }}
+        run: python3 -B .github/scripts/mc01-capability-probe.py readers
+      - name: Check Source Reader independently
+        if: always() && steps.checkout.outcome == 'success'
+        env:
+          CENTRAL: ${{ github.token }}
+          SOURCE_READER: ${{ secrets.MC01_RELEASES_SOURCE_READ_TOKEN }}
+        run: python3 -B .github/scripts/mc01-capability-probe.py source
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: app
+        if: always() && steps.checkout.outcome == 'success'
+        with:
+          client-id: ${{ vars.RECOVERY_RENDER_CLIENT_ID }}
+          private-key: ${{ secrets.RECOVERY_RENDER_PRIVATE_KEY }}
+          owner: BeerBelgio
+          repositories: DiGEST
+          permission-actions: write
+      - name: Check and revoke Renderer App token
+        if: always() && steps.app.outcome == 'success'
+        env:
+          CENTRAL: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          INSTALLATION: ${{ steps.app.outputs.installation-id }}
+          EXPECTED_BOT: '366985022'
+        run: python3 -B .github/scripts/mc01-capability-probe.py renderer
+  publisher:
+    if: github.repository_id == '1471968926' && github.actor_id == '310602177' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.exact_head == github.sha
+    environment: recovery-milestone-publish
+    permissions: {contents: read, actions: read}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check Control Reader and publisher proof prerequisites
+        env:
+          CENTRAL: ${{ github.token }}
+          CONTROL_READER: ${{ secrets.MC01_CONTROL_READ_TOKEN }}
+          SOURCE_READER: ${{ secrets.MC01_RELEASES_SOURCE_READ_TOKEN }}
+        run: python3 -B .github/scripts/mc01-capability-probe.py readers
+      - name: Check Source Reader independently
+        if: always() && steps.checkout.outcome == 'success'
+        env:
+          CENTRAL: ${{ github.token }}
+          SOURCE_READER: ${{ secrets.MC01_RELEASES_SOURCE_READ_TOKEN }}
+        run: python3 -B .github/scripts/mc01-capability-probe.py source
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: app
+        if: always() && steps.checkout.outcome == 'success'
+        with:
+          app-id: ${{ vars.MC01_RELEASES_PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.MC01_RELEASES_PUBLISHER_PRIVATE_KEY }}
+          owner: BeerBelgio
+          repositories: index-html
+          permission-contents: write
+      - name: Check exact INDEX draft and revoke Publisher App token
+        if: always() && steps.app.outcome == 'success'
+        env:
+          CENTRAL: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          INSTALLATION: ${{ steps.app.outputs.installation-id }}
+          EXPECTED_BOT: '369036713'
+        run: python3 -B .github/scripts/mc01-capability-probe.py publisher
