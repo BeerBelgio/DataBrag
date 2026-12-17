@@ -160,6 +160,27 @@ def receipt(event,e):
     require(e['GITHUB_EVENT_NAME']=='release' and event['action']=='published' and e['GITHUB_RUN_ATTEMPT']=='1','native publication only')
     r=source_id(e['GITHUB_REPOSITORY']);require(str(event['repository']['id'])==e['GITHUB_REPOSITORY_ID']==r,'receipt repository')
     api=Api(e['GH_TOKEN'],read_only=True,budget=100)
+    if e['GITHUB_ACTOR_ID']==str(OWNER):
+        # Record original native evidence even during a central output recovery.
+        # This source job has no authority, publisher capability, or writer.
+        from mc01_owner_release import raw_event_receipt,LABEL as OWNER_RELEASE_LABEL
+        provider=e['PROVIDER']
+        require(current_head(api,rt.REPO)==provider and
+                subprocess.check_output(['/usr/bin/git','rev-parse','HEAD'],text=True,timeout=20).strip()==provider
+                and subprocess.check_output(['/usr/bin/git','diff','--name-only','HEAD'],timeout=20)==b'',
+                'owner receipt provider checkout')
+        d=raw_event_receipt(event,e,provider)
+        run,_=api.request('GET','/repos/'+REGISTRY[r]+'/actions/runs/'+d['run'])
+        refs=run.get('referenced_workflows') or []
+        require(str(run['id'])==d['run'] and run['path']=='.github/workflows/mc01-controlled-receipt.yml'
+                and run['event']=='release' and run['run_attempt']==1 and run['status']=='in_progress'
+                and str(run['repository']['id'])==str(run['head_repository']['id'])==r
+                and run['actor']['id']==run['triggering_actor']['id']==OWNER and run['head_sha']==d['target']
+                and len(refs)==1 and oid(refs[0]['sha'])
+                and refs[0]['path']=='BeerBelgio/Digital-EcoSystem/.github/workflows/mc01-controlled-receipt-v1.yml@'+refs[0]['sha'],
+                'original owner receipt run')
+        print(OWNER_RELEASE_LABEL+' '+json.dumps(d,sort_keys=True,separators=(',',':')),flush=True)
+        return
     _,files=public_checkpoint(api);base,s=compatibility(files)
     if s is None:print('MC01_MILESTONE_NOT_ENROLLED_NO_CREDIT');return
     key=request_key(r,str(event['release']['id']));j=s['journal']

@@ -281,12 +281,12 @@ def project_runtime(files,prepared,at,e,ctl,material,rest,owner_reconcile,releas
 
 def authenticated_context(event,e,run,workflow_bytes):
     require(e.get('RECOVERY_MODE')=='live','A2 runtime is LIVE-compatible; isolated paths remain separate')
-    notice=context(event,e);sender=str(event['sender']['id']);require(e.get('GITHUB_JOB')=='intake' and e.get('RECOVERY_RUNTIME_ENVIRONMENT')==ENVIRONMENT and e.get('GITHUB_ACTOR_ID')==sender and str(event['repository']['id'])==PROVIDER_ID,'job/actor/event binding')
+    notice=context(event,e,milestone_owner=True);sender=str(event['sender']['id']);require(e.get('GITHUB_JOB')=='intake' and e.get('RECOVERY_RUNTIME_ENVIRONMENT')==ENVIRONMENT and e.get('GITHUB_ACTOR_ID')==sender and str(event['repository']['id'])==PROVIDER_ID,'job/actor/event binding')
     require(run['id']==int(e['GITHUB_RUN_ID']) and run['workflow_id']==WF_ID and run['path']==WF and run['head_sha']==e['RECOVERY_DB_HEAD'] and run['head_branch']=='main' and run['event']=='workflow_dispatch' and run['status']=='in_progress' and run['run_attempt']==1 and str(run['repository']['id'])==str(run['head_repository']['id'])==PROVIDER_ID and str(run['actor']['id'])==str(run['triggering_actor']['id'])==sender,'authenticated native run')
     require(sha(workflow_bytes)==e['RECOVERY_RUNTIME_WORKFLOW_SHA256'],'independent workflow digest')
     if notice:
         r,k,n=notice['source'],notice['kind'],notice['native']
-        if k=='collaboration':number_id(n)
+        if k in ('collaboration','milestone-owner'):number_id(n)
         elif k=='pages-head':require(oid(n),'pages notice')
         else:permitted(r,k,n)
     return notice
@@ -326,6 +326,8 @@ def intake(event,e,services):
     tip,files=storage.current();oh,of=output.current();require(tip is not None and oh is not None,'existing storage/output required')
     core,doc,meta,_=read_runtime(files)
     from mc01_prod_milestone import SCHEMA as M3, CONTROL_ENV
+    if notice and notice['kind']=='milestone-owner':
+        require(meta is not None and meta['schema']==M3 and e.get(CONTROL_ENV),'owner notice requires installed R2')
     if meta is not None and (meta['schema']==M3 or e.get(CONTROL_ENV)):
         from mc01_prod_milestone import intake as milestone_intake
         return milestone_intake(event,e,services,notice,tip,files,oh,of)
@@ -522,7 +524,16 @@ def hosted(event,e):
                     from mc01_prod_milestone import compatibility
                     _,sealed=compatibility(self.storage.current()[1])
                     return stable_scan(api,draft_visibility=sealed is None)
-                return Lane(bundle,expected,lambda:pin(read_milestone_control(e,get_json)),inventory,proofs,runtime_args(e,self.native()),self.clock)
+                from mc01_owner_state import OwnerLane,CONTROL_ENV as OWNER_ENV,read_control as read_owner_control
+                owner=None
+                if e.get(OWNER_ENV):
+                    from mc01_owner_native import acquire
+                    from adapters import Adapter
+                    grant=read_owner_control(e,get_json)
+                    def original(r,row,tag,c,start,at):
+                        return acquire(Adapter(transport,r,REGISTRY[r],max_pages=20),proofs,row,tag,c,start,at)
+                    owner=OwnerLane(grant,e[OWNER_ENV],lambda:pin(read_owner_control(e,get_json)),original,self.clock)
+                return Lane(bundle,expected,lambda:pin(read_milestone_control(e,get_json)),inventory,proofs,runtime_args(e,self.native()),self.clock,owner=owner)
 
             def observation(self,a,ap,standing,at):
                 tr=Rest([v[0] for v in DES_REGISTRY_CANDIDATE.values()],budget=180,api_version='2022-11-28',live=True,token=lambda:token,max_bytes=8*1024*1024,min_remaining=100)
