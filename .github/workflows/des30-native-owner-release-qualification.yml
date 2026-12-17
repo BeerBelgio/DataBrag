@@ -1,0 +1,23 @@
+name: Native owner release isolated qualification
+on:
+  push:
+    branches: ['echo/des30-native-owner-release-isolated']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/des30-native-owner-release-isolated' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Isolated proof and controlled publication regressions
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256sum --status -c SHA256SUMS.txt
+          python3 -B -m unittest -v test_mc01_owner_release test_recovery_workflow test_mc01_rb
+          echo "NATIVE_OWNER_RELEASE_ISOLATED_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT credit=0"
