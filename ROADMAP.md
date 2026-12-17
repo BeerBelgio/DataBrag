@@ -1,6 +1,10 @@
 # DataBrag — Roadmap
 
-0.9.0 SOURCE PRE-RELEASE CANDIDATE. FC08 FIRST LIVE CLOSED / DES ACCEPTED (2026-12-08). Source release remains subject to DES review, owner merge and release GO.
+0.10.0 SOURCE PRE-RELEASE CANDIDATE. FC08 and MC01 R2 operational recovery accepted in their respective scopes. Source release remains subject to DES review, owner merge, technical rebind and release GO.
+
+## Current direction — MC01 R2 / MC02
+
+Preserve the durable milestone journal, exact source receipt, runtime and consumer bindings. Consolidate the same Publisher App's supported Client ID input; keep permissions and single-source token scope unchanged. After the controlled DataBrag and DiGEST pre-releases, complete MC02 BUILDS, REVISIONS and TEST SESSIONS and qualify the eight-counter live readiness before the coordinated cleanup. No new epoch, enrollment, credit or source authority follows from this roadmap.
 
 ## Completed FC08 baseline
 
@@ -8,7 +12,7 @@
 - First real informational acquisition accepted; six historical counters frozen, two catalog counters FULL.
 - Remote writer, Safety & Auditability, first production publication and independent postcheck accepted. See [FC08-PRODUCTION.md](FC08-PRODUCTION.md).
 - DiGEST production consumer integrated; DES has closed FIRST LIVE.
-- No scheduler, recurring acquisition/publication, implicit credit, archive migration or new counter activation. Counter Activation is a separate mandate.
+- At the FC08 baseline there was no recurring acquisition/publication, implicit credit, archive migration or new counter activation. The subsequent MC01 R2 path is separately authorized.
 
 ## Historical 0.8.0 and earlier gates
 

@@ -8,9 +8,9 @@
 
 An independent engine for collecting, preserving and verifying activity data worth showing off.
 
-**0.9.0 · SOURCE PRE-RELEASE CANDIDATE**
+**0.10.0 · SOURCE PRE-RELEASE CANDIDATE**
 
-Experimental source-available software: a persistent observation journal with GitHub REST adapters and a separately bounded DES-specific FC08 snapshot path. No renderer, private runtime configuration, stored credentials or customer data are included. No recurring automated updates or telemetry; the reviewed manual publication workflow is separate from read-only acquisition. DataBrag is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). See [NOTICE.md](NOTICE.md) for attribution, scope, commercial permissions and separate wordmark rights.
+Experimental source-available software: a persistent observation journal with GitHub REST adapters and a separately bounded DES-specific FC08 snapshot path. No renderer, private runtime configuration, stored credentials or customer data are included. No telemetry or implicit source enrollment. The generic observation engine has no scheduler; the separately authorized DES operational recovery path supports recurring event-driven Intake and controlled milestone publication. DataBrag is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). See [NOTICE.md](NOTICE.md) for attribution, scope, commercial permissions and separate wordmark rights.
 
 ## Purpose
 Development activity is worth showing off. DataBrag makes that activity traceable without requiring disclosure of confidential source contents, credentials or unnecessary personal information. Activity counts, event types and dates can be shared deliberately; pseudonymization is optional, not a universal requirement. No public export is authorized by default.
@@ -19,11 +19,19 @@ The software must not become the exclusive owner of the history it collects. Por
 
 See [ROADMAP.md](ROADMAP.md) for development gates and [NOTICE.md](NOTICE.md) for credits and distribution status.
 
+## MC01 R2 — Operational recovery
+
+The 0.10.0 source pre-release candidate consolidates the installed MC01 R2 path. DataBrag owns the qualified checkpoint and snapshot-output references; DES retains eligibility and authority, and DiGEST renders and publishes the Garden. MERGES, COMMITS and RELEASES are operational in BASELINE_DELTA; PROJECTS and ACTIVITIES are FULL; BUILDS, REVISIONS and TEST SESSIONS remain BASELINE_ONLY pending MC02. This describes the installed service at the reviewed checkpoint, not a grant to another installation.
+
+The persistent milestone journal binds owner authorization, one armed source, a single publication attempt and the original native receipt. The first INDEX 0.27.0 milestone was recovered and adopted exactly once. Multi-repository draft authorization is scoped to one registered repository per temporary App token. The publisher and Intake remain separate: after the original receipt succeeds, the owner invokes the qualified Intake to reconcile the milestone; the publisher must not be rerun. Replay preserves existing credits. The source distribution changes the publisher action input to the supported `client-id` of the same GitHub App, with unchanged key and per-token scope. Administrative configuration and rebind must be independently qualified before publication.
+
+See [MC01-PROD-R2-PERSISTENT.md](MC01-PROD-R2-PERSISTENT.md) and [MC01-PROD-R1.md](MC01-PROD-R1.md) for the persistent and runtime contracts. No archive engine or snapshot schema bump, new source grant, MC02 activation or new live authority is implied by the source release.
+
 ## FC08 — First Production Snapshot
 
 DES FIRST LIVE CLOSED / DES ACCEPTED (2026-12-08). The first real informational snapshot was acquired on 2026-12-04 and published on 2026-12-08 under separate exact owner authority. The independent readback matched the approved 5,786 bytes. DES owns catalog and eligibility authority; DataBrag provides the validated snapshot; DiGEST consumes it for artistic interpretation.
 
-The contract is databrag-snapshot/0.1 with real policy FC08-INFORMATIONAL/1. Four public sources, 12 coverage entries, six historical metrics BASELINE_ONLY/FROZEN and two catalog metrics (PROJECTS and ACTIVITIES) FULL/QUALIFIED_SCOPE. No new credit is inferred from observations, publication or automation. See [FC08-PRODUCTION.md](FC08-PRODUCTION.md) for immutable pins, limits and evidence. This source pre-release consolidates the completed bounded path; it is not a recurring service or Counter Activation. No new native runtime matrix is claimed.
+The contract is databrag-snapshot/0.1 with real policy FC08-INFORMATIONAL/1. Four public sources, 12 coverage entries, six historical metrics BASELINE_ONLY/FROZEN and two catalog metrics (PROJECTS and ACTIVITIES) FULL/QUALIFIED_SCOPE. No new credit is inferred from observations, publication or automation. See [FC08-PRODUCTION.md](FC08-PRODUCTION.md) for immutable pins, limits and evidence. The 0.9.0 source pre-release consolidated this first-publication path; its historical limits precede MC01 R2. No new native runtime matrix is claimed.
 
 ## Historical 0.8.0 and earlier evidence
 
