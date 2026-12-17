@@ -19,7 +19,7 @@ WORKFLOW = 'BeerBelgio/DataBrag/.github/workflows/recovery-intake.yml@refs/heads
 SEED_TREE = 'c3cb128b17044eaa07874ea02782e7c0f986bbf0'
 
 
-def context(event, env):
+def context(event, env, *, milestone_owner=False):
     mode = env.get('RECOVERY_MODE')
     require(mode in ('shadow', 'live') and (mode != 'live' or env.get('RECOVERY_ALLOW_LIVE') == 'yes') and
             env.get('GITHUB_REPOSITORY_ID') == PROVIDER_ID and
@@ -38,6 +38,15 @@ def context(event, env):
         return None
     require(set(selected) == {'source', 'kind', 'native'} and
             all(type(value) is str and value for value in selected.values()), 'notice fields')
+    if selected['kind']=='milestone-owner':
+        from mc01_milestones import REGISTRY
+        from mc01_candidate import native_id,digest
+        from mc01_owner_state import CONTROL_ENV
+        require(milestone_owner and mode=='live' and not owner
+                and sender==env.get('RECOVERY_INTAKE_SENDER_ID')
+                and selected['source'] in REGISTRY and native_id(selected['native'])
+                and digest(env.get(CONTROL_ENV)),'untrusted owner milestone notice')
+        return selected
     require(not owner and sender == env.get('RECOVERY_INTAKE_SENDER_ID') and selected['source'] in ALLOWED and
             (selected['kind'] in ALLOWED[selected['source']] or
              selected['kind'] == 'collaboration' or

@@ -30,7 +30,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           sha256sum --status -c SHA256SUMS.txt
           export RECOVERY_SEED_FILE="$RUNNER_TEMP/owner-release-seed"
-          python3 -B -m unittest -v test_mc01_owner_release test_mc01_owner_state test_recovery_workflow test_mc01_rb test_mc01_prod_r2_persistent
+          python3 -B -m unittest -v test_mc01_owner_release test_mc01_owner_state test_mc01_owner_native test_recovery_workflow test_mc01_rb test_mc01_prod_r2_persistent
           echo "NATIVE_OWNER_RELEASE_ISOLATED_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT credit=0"
       - name: Fetch original RELEASES 25 checkpoint
         env:

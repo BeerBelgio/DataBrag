@@ -79,3 +79,25 @@ are deferred rather than permanently reserved. Revocation preserves adopted
 credits. No owner receipt, source discovery, relay, or live control wiring
 is installed in this tranche. Exact RELEASES 25 checkpoint is checked in
 memory and must preserve public snapshot bytes and all credits.
+
+## Tranche 3 — candidate native transport and typed notice
+
+The existing pinned reusable receipt workflow can record owner evidence using
+the exact new provider checkout. The owner source job records only original
+native event metadata; it never consults or modifies storage and cannot grant
+credit. Existing App receipt handling remains separate. Central acquisition
+reads the original attempt-1 log using the independent source reader, checks
+complete stable run enumeration, caller and reusable pins, exact public
+release/tag readback, and main ancestry. The independent owner control is
+read through the existing separate control credential and its exact digest.
+A prospective candidate ID/tag is retained before proof so deletion/recreation
+cannot free its identity. The dedicated milestone-owner notice is a run ID
+locator, accepted only from the existing Intake App on live R2 with configured
+owner control; it does not extend the ordinary source or standing registry.
+The source relay is a separate workflow_run route after receipt success;
+no privileged checkout or publisher capability.
+
+Deployment is still HOLD: confirm hosted credentials and eight producer pins,
+reader/consumer rebind, source relay configuration (first DiGEST), exact
+control and zero seal, then a real owner publication. No live mutation or
+production credit is authorized by this branch.

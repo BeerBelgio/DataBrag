@@ -44,22 +44,32 @@ def _receipt(d, c, start, at):
             utc(start) < utc(d['published_at']) <= utc(at), 'owner original receipt')
     return d
 
-def event_receipt(event, context, c, start, at, provider_head):
-    """Pure event-to-receipt seam. Caller must verify checkout and original run."""
-    r = c['repository']
+def raw_event_receipt(event, context, provider_head):
+    """Native observation only: the source cannot grant credit or read control.
+    The central independent verifier checks the original log and authority.
+    """
+    r = context['GITHUB_REPOSITORY_ID']
+    require(r in REGISTRY and oid(provider_head), 'registered source/provider')
     require(event['action'] == 'published' and context['GITHUB_EVENT_NAME'] == 'release' and
             context['GITHUB_RUN_ATTEMPT'] == '1' and context['GITHUB_ACTOR_ID'] == str(OWNER) and
             _id(event['sender']['id']) == str(OWNER) and
             _id(event['repository']['id']) == context['GITHUB_REPOSITORY_ID'] == r and
-            event['repository']['full_name'] == context['GITHUB_REPOSITORY'] == REGISTRY[r] and
-            provider_head == c['workflow_sha'], 'original owner event context')
+            event['repository']['full_name'] == context['GITHUB_REPOSITORY'] == REGISTRY[r], 'original owner event context')
     row = event['release']
     require(row['draft'] is False and context['GITHUB_REF'] == 'refs/tags/' + row['tag_name'],
             'published native tag')
-    return _receipt(dict(schema=LABEL, repository=r, release=_id(row['id']),
+    d=dict(schema=LABEL, repository=r, release=_id(row['id']),
         tag=row['tag_name'], target=context['GITHUB_SHA'], prerelease=row['prerelease'],
         published_at=row['published_at'], actor=OWNER, run=context['GITHUB_RUN_ID'],
-        provider=provider_head), c, start, at)
+        provider=provider_head)
+    require(isinstance(d['tag'],str) and TAG.fullmatch(d['tag']) and oid(d['target'])
+            and type(d['prerelease']) is bool and native_id(d['run']), 'native receipt shape')
+    utc(d['published_at'])
+    return d
+
+def event_receipt(event, context, c, start, at, provider_head):
+    """Qualified local seam; production source only records raw native evidence."""
+    return _receipt(raw_event_receipt(event,context,provider_head),c,start,at)
 
 def verify_original(raw, run, job, row, tag, caller, reusable, c, start, at, *, reachable):
     """Verify one independently retrieved original attempt and exact native readback.

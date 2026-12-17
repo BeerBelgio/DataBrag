@@ -62,6 +62,7 @@ class OwnerIntegration(unittest.TestCase):
         self.assertEqual(f.state()[1]['metrics']['RELEASES']['value'],22)
         self.assertNotIn(identity(R,ID),f.ms()['reserved']['ids'])
         self.assertNotIn(tag_identity(R,TAG),f.ms()['reserved']['tags'])
+        self.assertIn(identity(R,ID),f.ms()[KEY]['observed'])
         self.available=True
         _,status=f.step(LATER);self.assertIn('MILESTONES_QUALIFIED',status)
         self.assertEqual(f.state()[1]['metrics']['RELEASES']['value'],23)
@@ -73,6 +74,16 @@ class OwnerIntegration(unittest.TestCase):
         src['releases']=[x for x in src['releases'] if x['id']!=ID];src['tags'].pop(TAG)
         f.step(LATER);self.assertEqual(saved,f.ms()[KEY])
         self.assertEqual(f.state()[1]['metrics']['RELEASES']['value'],23)
+    def test_pending_deleted_tag_cannot_be_reused(self):
+        self.zero();f=self.f;self.publish();f.step(LATER)
+        saved=deepcopy(f.ms()[KEY]['observed'])
+        src=f.inv['sources'][R];src['releases']=[x for x in src['releases'] if x['id']!=ID];src['tags'].pop(TAG)
+        f.step(LATER);self.assertEqual(saved,f.ms()[KEY]['observed'])
+        self.publish(rid='888888889');self.available=True
+        _,status=f.step(LATER);self.assertIn('MILESTONES_HOLD',status)
+        self.assertEqual(saved,f.ms()[KEY]['observed'])
+        self.assertEqual(f.state()[1]['metrics']['RELEASES']['value'],22)
+
     def test_old_reservation_and_prospective_boundary(self):
         self.zero();f=self.f;self.available=True;self.publish(at=START)
         f.step(LATER);self.assertEqual(f.state()[1]['metrics']['RELEASES']['value'],22)

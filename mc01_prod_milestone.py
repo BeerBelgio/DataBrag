@@ -179,6 +179,9 @@ def read(files):
     require(all(x['root'] not in {core[k] for k in ('authority','standing','cutover','merge_boundary')} and all(h['root']!=x['root'] for h in parts[-1]['lanes']['COMMITS']['history']) for x in s['history']),'separate authority')
     if owner_state.KEY in s:
         roots={core[k] for k in ('authority','standing','cutover','merge_boundary')} | {h['root'] for h in parts[-1]['lanes']['COMMITS']['history']} | {h['root'] for h in s['history']}
+        roots.update(g['root'] for g in core.get('workflow_evidence',{}).get('qualitative',{}).get('history',[]))
+        from mc01_prod_runtime import ISO_ROOT
+        roots.add(ISO_ROOT)
         require(all(g['root'] not in roots for g in s[owner_state.KEY]['history']),'separate owner publication authority')
     q=c.unseal(files[STATE]);require(q['snapshot']==sha(files[SNAPSHOT]),'outer snapshot binding')
     outer=validate_snapshot(files[SNAPSHOT],q['snapshot']);require(encode(projected_doc(core,doc,s))==files[SNAPSHOT],'derived milestone snapshot mismatch')
@@ -264,8 +267,8 @@ class Lane:
         require(owner_state.KEY not in current or self.owner is not None,'owner authority reader missing; preserve last-good')
         if self.owner is not None:current=self.owner.admit(current,at,owner_reconcile=owner_reconcile)
         inv=self.inventory();self.last_inventory=inv
-        pending=self.owner.pending(current,inv) if self.owner is not None else None
-        current=self.observe(current,inv,at,pending=pending);j=current['journal']
+        if self.owner is not None:current=self.owner.stage(current,inv,at)
+        current=self.observe(current,inv,at);j=current['journal']
         if j['conflicts']:return current,'HOLD_CONFLICT'
         # Never adopt from unsealed/incomplete inventory or unqualified producer.
         try:ready=all(self.ready(r) for r in REGISTRY)
@@ -374,7 +377,10 @@ def intake(event,e,services,notice,tip,files,oh,of):
             preserve_state(old,ns);tip,files,old=nh,nf,ns
     from collab01_productive import IntakeControl, active as qualitative_active
     roots={x['root'] for x in parts[-1]['lanes']['COMMITS']['history']}
-    if old is not None:roots.update(x['root'] for x in old['history'])
+    if old is not None:
+        roots.update(x['root'] for x in old['history'])
+        roots.update(x['root'] for x in old.get(owner_state.KEY,{}).get('history',[]))
+    if lane is not None and lane.owner is not None:roots.add(lane.owner.g['root'])
     qualitative=IntakeControl(e,services,at,ap,core,notice is None,roots)
     qt=services.collaboration_transport() if qualitative.g is not None and qualitative_active(qualitative.g,at) else None
     seed,tr,catalog,signatures,wf=services.observation(auth,ap,standing,at)
