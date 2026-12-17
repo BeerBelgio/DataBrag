@@ -133,6 +133,13 @@ class HostedRouting(unittest.TestCase):
         self.assertLess(p.index('mc01_milestone_hosted.py authorize_preflight'),p.index('id: milestone-draft'));self.assertLess(p.index('id: milestone-draft'),p.index('id: authorize\n'))
         self.assertIn('repositories: ${{ steps.preflight.outputs.repository }}',p);self.assertIn("steps.preflight.outputs.repository != ''",p)
         self.assertIn('environment: ${{ inputs.operation',p);self.assertNotIn('MC01_MILESTONE_DRAFT_TOKEN',i);self.assertNotIn('MC01_RELEASES_PUBLISHER_PRIVATE_KEY',i)
+        client='client-id: ${{ vars.MC01_RELEASES_PUBLISHER_CLIENT_ID }}'
+        self.assertEqual(p.count(client),2);self.assertNotIn('app-id:',p);self.assertNotIn('MC01_RELEASES_PUBLISHER_APP_ID',p)
+        probe=Path('.github/workflows/mc01-capability-probe.yml').read_text()
+        self.assertEqual(probe.count(client),1);self.assertNotIn('app-id:',probe);self.assertNotIn('MC01_RELEASES_PUBLISHER_APP_ID',probe)
+        self.assertEqual(p.count('private-key: ${{ secrets.MC01_RELEASES_PUBLISHER_PRIVATE_KEY }}'),2)
+        self.assertEqual(p.count('permission-contents: write'),2)
+        self.assertIn('repositories: ${{ needs.authorize.outputs.repository }}',p)
 
 
 class DurableIntegration(unittest.TestCase):

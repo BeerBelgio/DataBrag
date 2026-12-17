@@ -57,7 +57,7 @@ jobs:
         id: milestone-draft
         if: inputs.operation == 'PUBLISH' && steps.preflight.outputs.repository != ''
         with:
-          app-id: ${{ vars.MC01_RELEASES_PUBLISHER_APP_ID }}
+          client-id: ${{ vars.MC01_RELEASES_PUBLISHER_CLIENT_ID }}
           private-key: ${{ secrets.MC01_RELEASES_PUBLISHER_PRIVATE_KEY }}
           owner: BeerBelgio
           repositories: ${{ steps.preflight.outputs.repository }}
@@ -90,7 +90,7 @@ jobs:
         id: source
         if: needs.authorize.outputs.operation == 'PUBLISH'
         with:
-          app-id: ${{ vars.MC01_RELEASES_PUBLISHER_APP_ID }}
+          client-id: ${{ vars.MC01_RELEASES_PUBLISHER_CLIENT_ID }}
           private-key: ${{ secrets.MC01_RELEASES_PUBLISHER_PRIVATE_KEY }}
           owner: BeerBelgio
           repositories: ${{ needs.authorize.outputs.repository }}
