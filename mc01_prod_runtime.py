@@ -481,6 +481,13 @@ def hosted(event,e):
             def guard(self):guard()
             def clock(self):return now()
             def control(self,e):return read_control(e)
+            def collaboration_control(self,e):
+                from collab01_productive import read_control
+                return read_control(e,get_json)
+            def collaboration_transport(self):
+                from collab01 import SOURCES as COLLAB_SOURCES
+                return Rest([s['locator'] for s in COLLAB_SOURCES.values()],budget=120,api_version='2022-11-28',
+                            live=True,token=lambda:token,max_bytes=8*1024*1024,min_remaining=100)
             def native(self):
                 t=x2_trust();return DynamicRest(t,pin(t),api_version='2022-11-28',live=True,token=lambda:token)
             def releases(self,e):

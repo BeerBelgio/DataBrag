@@ -1,0 +1,85 @@
+name: COLLAB-01 isolated native qualification
+on:
+  push:
+    branches: ['echo/des28-collab01-isolated']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  qualify:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/des28-collab01-isolated' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exact candidate, offline tests and original native checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: ${{ github.workspace }}
+          COLLAB01_FIXTURE_PIN: '5908fd9d3b29d5682e47534dc14ce213acd7f9507f199788551c4fce90da9773'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256sum --status -c SHA256SUMS.txt
+          python3 -B -m unittest -v test_collab01 test_recovery_workflow
+          mkdir "$RUNNER_TEMP/collab01"
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/checkpoint.json?ref=7cad6789e765e372f00b120d130590fb582b5ac4' > "$RUNNER_TEMP/collab01/checkpoint"
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=7cad6789e765e372f00b120d130590fb582b5ac4' > "$RUNNER_TEMP/collab01/snapshot"
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=a95719425af8793dc0c4b208915049bb9ae4cd1a' > "$RUNNER_TEMP/collab01/output"
+          cmp "$RUNNER_TEMP/collab01/snapshot" "$RUNNER_TEMP/collab01/output"
+          python3 -B .github/scripts/collab01-native.py "$RUNNER_TEMP/collab01"
+      - name: Verify productive control and local R2 Intake CAS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=9f47a9f9501ab21c8c95ffa9a47f66f31158ca64' > "$RUNNER_TEMP/collab01/seed"
+          echo "c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079  $RUNNER_TEMP/collab01/seed" | sha256sum -c -
+          export RECOVERY_SEED_FILE="$RUNNER_TEMP/collab01/seed"
+          unset GH_TOKEN
+          python3 -B -m unittest -v test_collab01_productive test_mc01_prod_r2_persistent
+          echo "COLLAB01_PRODUCTIVE_LOCAL_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT credit=0"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BeerBelgio/DiGEST
+          ref: 6db6d5b10ee985675ea56e06d2051dbf94044b75
+          path: .collab01-digest
+          persist-credentials: false
+      - name: Render both local previews using the unchanged production renderer
+        run: |
+          set -euo pipefail
+          test "$(git -C .collab01-digest rev-parse HEAD)" = 6db6d5b10ee985675ea56e06d2051dbf94044b75
+          python3 -m venv "$RUNNER_TEMP/collab01-venv"
+          "$RUNNER_TEMP/collab01-venv/bin/python" -m pip install --disable-pip-version-check -r .collab01-digest/requirements.txt
+          cd .collab01-digest
+          python3 - <<'PY'
+          import hashlib, json, pathlib, urllib.request
+          root = pathlib.Path('runtime/resources/assets/fonts/m-plus-rounded-1c')
+          m = json.loads((root / 'manifest.json').read_bytes())
+          assert m['source_repository'] == 'BeerBelgio/beerbelgio.github.io'
+          assert m['source_commit'] == 'a2a6a2d7c5c3f94375ee62a907effc1a64e171bd'
+          base = 'https://raw.githubusercontent.com/BeerBelgio/beerbelgio.github.io/a2a6a2d7c5c3f94375ee62a907effc1a64e171bd/assets/fonts/m-plus-rounded-1c/'
+          names = {'m-plus-rounded-1c-latin-'+str(w)+'-normal.woff2' for w in (100,300,400,500,700,800,900)}
+          assert set(m['files']) == names | {'OFL.txt'}
+          for name, info in m['files'].items():
+              p = root / name
+              if p.exists():
+                  data = p.read_bytes()
+              else:
+                  assert name in names
+                  with urllib.request.urlopen(base+name, timeout=30) as r:
+                      data = r.read(info['bytes']+1)
+              assert len(data) == info['bytes']
+              assert hashlib.sha256(data).hexdigest() == info['sha256']
+              assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest() == info['git_blob']
+              if not p.exists():
+                  p.write_bytes(data)
+          PY
+          PYTHONPATH="$GITHUB_WORKSPACE:$PWD/runtime:$PWD" "$RUNNER_TEMP/collab01-venv/bin/python" -B "$GITHUB_WORKSPACE/.github/scripts/collab01-render.py" "$RUNNER_TEMP/collab01"
+          echo "DES28_COLLAB01_ISOLATED_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT credit=0"

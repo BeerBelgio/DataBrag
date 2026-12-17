@@ -352,11 +352,18 @@ def intake(event,e,services,notice,tip,files,oh,of):
             nh,nf=storage.current();require(recovered==nh,'central journal changed unexpectedly')
             nb,ns=compatibility(nf);require(nb==base and nf[SNAPSHOT]==files[SNAPSHOT],'unrelated state advanced in recovery')
             preserve_state(old,ns);tip,files,old=nh,nf,ns
+    from collab01_productive import IntakeControl, active as qualitative_active
+    roots={x['root'] for x in parts[-1]['lanes']['COMMITS']['history']}
+    if old is not None:roots.update(x['root'] for x in old['history'])
+    qualitative=IntakeControl(e,services,at,ap,core,notice is None,roots)
+    qt=services.collaboration_transport() if qualitative.g is not None and qualitative_active(qualitative.g,at) else None
     seed,tr,catalog,signatures,wf=services.observation(auth,ap,standing,at)
-    prepared=prepare(parts[1],seed,auth,ap,tr,None,catalog,at,standing=standing,signatures=signatures,workflow=wf)
+    prepared=prepare(parts[1],seed,auth,ap,tr,None,catalog,at,standing=standing,signatures=signatures,workflow=wf,
+                     qualitative=(lambda records,scopes:qualitative.apply(records,scopes,qt)) if qualitative.g is not None else None)
     nc=c.read(prepared)
     assemble=project_runtime(base,prepared,at,e,ctl,material,services.native(),notice is None,None,defer=True)
     services.before_save(nc,standing,True,notice)
+    qualitative.fresh()
     def commits_fresh():return ctl is None or services.control(e)[1]==cp and cp is not None
     commit_ok=commits_fresh();ordinary,cs=assemble(commit_ok,False)
     # The R1 assemble helper returns a RELEASES_HOLD_CONTROL suffix when its
@@ -393,6 +400,12 @@ def intake(event,e,services,notice,tip,files,oh,of):
     class Drift(Exception):pass
     keep=[commit_ok,candidate is not None]
     def check_cas():
+        # Do not let a revoked/drifting qualitative grant enter the shared CAS.
+        # Abort this transaction; a fresh ordinary Intake can continue with the
+        # qualitative grant paused, without losing the last-good projection.
+        if qualitative.g is not None:
+            services.before_save(nc,standing,True,notice)
+            qualitative.fresh()
         changed=False
         if keep[0] and not commits_fresh():keep[0]=False;changed=True
         if keep[1]:
