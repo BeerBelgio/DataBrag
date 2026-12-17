@@ -65,3 +65,17 @@ This branch is isolated. Drop or supersede it before merge if qualification
 fails. For subsequent activation, revoke/pause the new owner authority
 without removing durable credits; preserve the App path and last-good
 snapshot. Production merge and activation require separate owner GO.
+
+## Tranche 2 — candidate durable state and local Intake
+
+The R2 envelope retains its existing schema and adds explicitly versioned
+`owner_publications` custody, absent on all historical states. It has a
+separate prospective control chain, immutable original-proof records and
+cross-path identity/tag guards. The existing credit projection is unchanged
+for old states and combines distinct origins only after validation.
+An injected OwnerLane exercises the actual Intake and local CAS; hosted
+Services does not yet construct this adapter. Incomplete prospective proofs
+are deferred rather than permanently reserved. Revocation preserves adopted
+credits. No owner receipt, source discovery, relay, or live control wiring
+is installed in this tranche. Exact RELEASES 25 checkpoint is checked in
+memory and must preserve public snapshot bytes and all credits.

@@ -13,6 +13,7 @@ from mc01_rb_intents import (MILESTONE_CONFIG, productive_config, auth_checked,
                              add, draft_checked, empty, preserve, validate, resolve, cancel,
                              native_checked, request_key)
 from mc01_rb_native import NativeConflict
+import mc01_owner_state as owner_state
 from mc01_rb_b2 import no_overlap
 from mc01_recovery import RecoveryCodec, STATE, SNAPSHOT
 from des_snapshot import metric
@@ -80,7 +81,8 @@ def initial(b,bp):
 
 
 def state_checked(s):
-    require(set(s)=={'schema','boundary','boundary_pin','history','journal','reserved','adopted','projection_at'} and s['schema']==SCHEMA,'milestone durable state')
+    fields={'schema','boundary','boundary_pin','history','journal','reserved','adopted','projection_at'}
+    require(set(s) in (fields,fields|{owner_state.KEY}) and s['schema']==SCHEMA,'milestone durable state')
     b=boundary_checked(s['boundary'],s['boundary_pin']);utc(s['projection_at'])
     require(type(s['history']) is list and s['history'],'control history required')
     for i,control in enumerate(s['history'],1):
@@ -107,6 +109,7 @@ def state_checked(s):
             require(z is not None and z['status']=='PUBLISHED' and set(ad)=={'native_pin','at'} and ad['native_pin']==z['native_pin']
                     and utc(z['at'])<=utc(ad['at'])<=utc(s['projection_at']),'adopted original evidence')
     require(set(s['adopted'])<=set(j['intents']),'unbound milestone credits')
+    owner_state.validate_state(s)
     return s
 
 
@@ -115,7 +118,7 @@ def preserve_state(old,new):
     require(new['boundary']==old['boundary'] and new['history'][:len(old['history'])]==old['history']
             and utc(new['projection_at'])>=utc(old['projection_at']) and all(new['reserved'][k].get(x)==v for k in old['reserved'] for x,v in old['reserved'][k].items())
             and all(new['adopted'].get(x)==v for x,v in old['adopted'].items()),'durable milestone history lost')
-    preserve(old['journal'],new['journal']);return new
+    preserve(old['journal'],new['journal']);owner_state.preserve(old,new);return new
 
 
 def credit_rows(s):
@@ -124,6 +127,7 @@ def credit_rows(s):
         i=s['journal']['intents'][k];n=i['resolution']['native'];r=n['repository'];ik=identity(r,n['release'])
         rows[ik]={'fact':pin([r,n['release'],n['tag'],n['target'],n['published_at'],n['prerelease']]),
                   'decision':pin([i['origin_pin'],ad['native_pin']]),'native':ik}
+    extra=owner_state.credit_rows(s);require(not set(rows)&set(extra),'cross-path credit collision');rows.update(extra)
     return rows
 
 
@@ -173,6 +177,9 @@ def read(files):
     require(s is not None,'milestone state required');core,doc,meta,parts=_read_r1(base)
     require(meta is not None and meta['schema']==R1 and not core['credits']['RELEASES'] and s['boundary']['historical_metric']==doc['metrics']['RELEASES'],'R1 compatibility envelope')
     require(all(x['root'] not in {core[k] for k in ('authority','standing','cutover','merge_boundary')} and all(h['root']!=x['root'] for h in parts[-1]['lanes']['COMMITS']['history']) for x in s['history']),'separate authority')
+    if owner_state.KEY in s:
+        roots={core[k] for k in ('authority','standing','cutover','merge_boundary')} | {h['root'] for h in parts[-1]['lanes']['COMMITS']['history']} | {h['root'] for h in s['history']}
+        require(all(g['root'] not in roots for g in s[owner_state.KEY]['history']),'separate owner publication authority')
     q=c.unseal(files[STATE]);require(q['snapshot']==sha(files[SNAPSHOT]),'outer snapshot binding')
     outer=validate_snapshot(files[SNAPSHOT],q['snapshot']);require(encode(projected_doc(core,doc,s))==files[SNAPSHOT],'derived milestone snapshot mismatch')
     core['snapshot']=q['snapshot'];core['credits']['RELEASES']=credit_rows(s)
@@ -198,8 +205,10 @@ def read_control(e,get):
 
 
 class Lane:
-    def __init__(self,b,bp,reread,inventory,proofs,runtime,clock):
-        self.b=bundle_checked(b,bp);self.bp=bp;self.reread=reread;self.inventory=inventory;self.proofs=proofs;self.runtime=runtime;self.clock=clock;self.last_inventory=None
+    def __init__(self,b,bp,reread,inventory,proofs,runtime,clock,*,owner=None):
+        self.b=bundle_checked(b,bp);self.bp=bp;self.reread=reread;self.inventory=inventory;self.proofs=proofs;self.runtime=runtime;self.clock=clock;self.last_inventory=None;self.owner=owner
+    def owner_fresh(self,at):
+        if self.owner is not None:self.owner.fresh(at)
     def fresh(self):require(self.reread()==self.bp,'milestone independent control drift')
     def admit(self,base,s,at):
         from mc01_prod_runtime import _read_r1
@@ -227,9 +236,11 @@ class Lane:
         self.last_inventory=self.inventory()
         require(self.last_inventory==self.b['boundary']['inventory'],'fresh complete inventory differs from approved seal')
         s=self.admit(base,None,at);s['projection_at']=at;self.fresh();return s
-    def observe(self,s,inventory,at):
+    def observe(self,s,inventory,at,*,pending=None):
         inventory_checked(inventory);out=deepcopy(s);j=out['journal'];owned={(i['origin']['authorization']['repository'],i['origin']['authorization']['draft']):k for k,i in j['intents'].items()}
         tags={(i['origin']['authorization']['repository'],i['origin']['authorization']['tag']):k for k,i in j['intents'].items()}
+        oi,ot=owner_state.owner_keys(s);pending=pending or {}
+        pt={tag_identity(r,row['tag']) for r,row,_ in pending.values()}
         for r,src in inventory['sources'].items():
             for row in src['releases']:
                 own=owned.get((r,row['id']));alias=tags.get((r,row['tag']))
@@ -240,15 +251,21 @@ class Lane:
                 if alias is not None:j['conflicts'][alias]='NATIVE_ORIGIN_CONFLICT';continue
                 if row['draft']:continue  # newly prepared drafts are not published alternatives
                 ik=identity(r,row['id']);tk=tag_identity(r,row['tag'])
+                if ik in oi or ik in pending:continue
+                require(tk not in ot,'owner tag reuse')
                 out['reserved']['ids'].setdefault(ik,dict(repository=r,release=row['id'],initial=deepcopy(row),classification='ALTERNATIVE_NO_CREDIT'))
                 out['reserved']['tags'].setdefault(tk,dict(repository=r,tag=row['tag']))
             for tag in src['tags']:
-                if (r,tag) not in tags:out['reserved']['tags'].setdefault(tag_identity(r,tag),dict(repository=r,tag=tag))
+                if (r,tag) not in tags and tag_identity(r,tag) not in ot|pt:out['reserved']['tags'].setdefault(tag_identity(r,tag),dict(repository=r,tag=tag))
         return preserve_state(s,out)
-    def advance(self,base,s,at):
+    def advance(self,base,s,at,*,owner_reconcile=False):
         current=self.admit(base,s,at);j=current['journal'];b=self.b
         if not active(b,at):return current,'REVOKED_OR_EXPIRED'
-        inv=self.inventory();self.last_inventory=inv;current=self.observe(current,inv,at);j=current['journal']
+        require(owner_state.KEY not in current or self.owner is not None,'owner authority reader missing; preserve last-good')
+        if self.owner is not None:current=self.owner.admit(current,at,owner_reconcile=owner_reconcile)
+        inv=self.inventory();self.last_inventory=inv
+        pending=self.owner.pending(current,inv) if self.owner is not None else None
+        current=self.observe(current,inv,at,pending=pending);j=current['journal']
         if j['conflicts']:return current,'HOLD_CONFLICT'
         # Never adopt from unsealed/incomplete inventory or unqualified producer.
         try:ready=all(self.ready(r) for r in REGISTRY)
@@ -263,7 +280,9 @@ class Lane:
             native_checked(i,n,z['native_pin'],at);require(utc(n['published_at'])>utc(s['boundary']['baseline']['cutoff']),'retroactive origin')
             current['adopted'][k]={'native_pin':z['native_pin'],'at':at}
         if current['adopted']!=s['adopted']:current['projection_at']=at
-        self.fresh();return preserve_state(s,current),'QUALIFIED'
+        pending_owner=False
+        if self.owner is not None:current,pending_owner=self.owner.collect(current,inv,at)
+        self.fresh();self.owner_fresh(at);return preserve_state(s,current),'HOLD_OWNER_ORIGINAL' if pending_owner else 'QUALIFIED'
     def journal(self,storage,output,at,operation,r,identifier,*,publisher=None,cancel_run=None):
         from mc01_prod_runtime import Port,STORAGE,OUTPUT,read_runtime
         require(type(storage) is Port and storage.ref==STORAGE and type(output) is Port and output.ref==OUTPUT,'shared central writer only')
@@ -276,6 +295,7 @@ class Lane:
             require(all(i['resolution'] is not None or i['origin']['authorization']==a for i in j['intents'].values()),'unresolved prior intent; reconcile before another publication')
             require(a['operation']=='PUBLISH' and utc(a['at'])>utc(s['boundary']['baseline']['cutoff']),'owner publication after seal')
             require(identity(r,a['draft']) not in s['reserved']['ids'] and tag_identity(r,a['tag']) not in s['reserved']['tags'],'reserved native identity')
+            oi,ot=owner_state.owner_keys(s);require(identity(r,a['draft']) not in oi and tag_identity(r,a['tag']) not in ot,'owner native identity already credited')
             boot=bootstrap(s['boundary'],r);new,key=add(j,a,pin(a),cfg,cp,self.proofs.draft(r,a['draft'],cfg),at,scope(s['boundary'],r),boot,sorted(x['id'] for x in boot['releases']))
         else:
             key=identifier;i=j['intents'][key];a=i['origin']['authorization'];require(a['repository']==r,'intent source')
@@ -376,7 +396,7 @@ def intake(event,e,services,notice,tip,files,oh,of):
                 require(notice is None and cs=='QUALIFIED','zero seal requires owner reconcile and COMMITS qualified')
                 candidate=lane.seal(ordinary,base,tip,oh,at);rs='SEALED_ZERO'
             else:
-                candidate,rs=lane.advance(ordinary,old,at)
+                candidate,rs=lane.advance(ordinary,old,at,owner_reconcile=notice is None)
                 if rs=='QUALIFIED' and any(i['attempt'] and i['resolution'] is None for i in candidate['journal']['intents'].values()):
                     rs=recovery_hold or 'HOLD_PENDING'
         except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException,RecursionError):rs='HOLD'
@@ -410,7 +430,7 @@ def intake(event,e,services,notice,tip,files,oh,of):
         if keep[0] and not commits_fresh():keep[0]=False;changed=True
         if keep[1]:
             try:
-                lane.fresh();require(active(lane.b,at)==active(lane.b,lane.clock()),'control window changed')
+                lane.fresh();lane.owner_fresh(at);require(active(lane.b,at)==active(lane.b,lane.clock()),'control window changed')
                 # Final native inventory readback for the zero seal. No new
                 # baseline on stale source readback or a moving inventory.
                 if lane.last_inventory is not None and (old is None or candidate!=old):require(lane.inventory()==lane.last_inventory,'inventory changed before milestone CAS')

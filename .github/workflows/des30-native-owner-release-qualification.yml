@@ -30,5 +30,21 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           sha256sum --status -c SHA256SUMS.txt
           export RECOVERY_SEED_FILE="$RUNNER_TEMP/owner-release-seed"
-          python3 -B -m unittest -v test_mc01_owner_release test_recovery_workflow test_mc01_rb
+          python3 -B -m unittest -v test_mc01_owner_release test_mc01_owner_state test_recovery_workflow test_mc01_rb test_mc01_prod_r2_persistent
           echo "NATIVE_OWNER_RELEASE_ISOLATED_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT credit=0"
+      - name: Fetch original RELEASES 25 checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/owner-checkpoint"
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/checkpoint.json?ref=082de787d320413e5e1d237cd691c55bcf86a011' > "$RUNNER_TEMP/owner-checkpoint/checkpoint"
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=082de787d320413e5e1d237cd691c55bcf86a011' > "$RUNNER_TEMP/owner-checkpoint/snapshot"
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=bdfd90e45204ba24ec63fc857b4c2a19cb700895' > "$RUNNER_TEMP/owner-checkpoint/output"
+      - name: Verify exact zero on real checkpoint, in memory only
+        env:
+          PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          python3 -B .github/scripts/des30-owner-zero.py "$RUNNER_TEMP/owner-checkpoint"
+          echo "NATIVE_OWNER_STATE_ISOLATED_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT credit=0"
