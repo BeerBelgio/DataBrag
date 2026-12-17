@@ -327,7 +327,7 @@ def read_state(files):
     if 'merge_boundary' in state:
         hex64(state['merge_boundary'])
     if extra:
-        fields(state['workflow_evidence'], 'decisions collaboration')
+        fields(state['workflow_evidence'], 'decisions collaboration' + (' qualitative' if 'qualitative' in state['workflow_evidence'] else ''))
         for fp, proof in state['workflow_evidence']['decisions'].items():
             hex64(fp)
             require(set(proof) in ({'release'}, {'merge', 'receipt'}), 'workflow proof shape')
@@ -340,6 +340,9 @@ def read_state(files):
             oid(record['head'])
             oid(record['merge'])
             number_id(record['pr'])
+        if 'qualitative' in state['workflow_evidence']:
+            from collab01_productive import validate_custody
+            validate_custody(state['workflow_evidence'], state['authority'])
     if 'standing' in state:
         hex64(state['standing'])
         for fp, assessment in state['assessments'].items():
@@ -398,7 +401,7 @@ def read_state(files):
     return state
 
 
-def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=None, signatures=None, workflow=None):
+def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=None, signatures=None, workflow=None, qualitative=None):
     """Only minimized facts are durable. Policy evidence comes from independent DES authority."""
     baseline = _informational(seed, FC08_PIN)
     cutoff = sha(encode(dict(seed=a['seed'], frontier=a['frontier'])))
@@ -575,6 +578,9 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
             metrics[name] = metric(base['value'], 'BASELINE_ONLY', base['scope'], base, baseline=base)
 
     projects, activities = catalog
+    if qualitative is not None:
+        require(workflow is not None and notice is None, 'qualitative full observation only')
+        records = qualitative(records, scopes)
     if workflow:
         projects = qualitative_projects(projects, records['collaboration'].values(), workflow.sources)
     metrics['PROJECTS'] = metric(len(projects), 'FULL', 'des-catalog', projects)
