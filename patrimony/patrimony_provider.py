@@ -20,6 +20,7 @@ DOC = set('.md .markdown .rst .txt .adoc'.split())
 VENDOR = {'vendor','vendors','upstream','third_party','third-party','node_modules'}
 DIGEST_STANDALONE = {'REVIEW.html','application/core/REVIEW.html','application/core/experiments/browser-probe/OPEN_PLAYGROUND.html','experiments/browser-probe/OPEN_PLAYGROUND.html'}
 # Only these reserved report paths are excluded, not arbitrary Markdown documents.
+PROFILE_REPORT = {'repository_id': '1432354652', 'path': 'ABOUT-GARDEN.md'}
 REPORT_PATHS = {'PATRIMONY-REPORT.md','assets/PATRIMONY-REPORT.md'}
 CLOC_PIN = '621592d34f835ef178115a1643f15ebc8e73ec1d47b5484c46376fc15b78f03e'
 CLOC_SPEC = dict(tag='v2.12', asset='cloc-2.12.pl',version='2.12',sha256=CLOC_PIN)
@@ -46,8 +47,9 @@ def read_policy(path, expected_pin):
     raw = Path(path).read_bytes()
     need(sha(raw)==expected_pin, 'policy byte pin mismatch')
     p=json.loads(raw)
-    need(type(p) is dict and set(p)=={'schema','status','scope','excluded_repository_ids','cloc','classification','public_metrics'},'policy fields')
+    need(type(p) is dict and set(p)=={'schema','status','scope','excluded_repository_ids','cloc','classification','public_metrics','profile_report'},'policy fields')
     need(p['schema']==POLICY_SCHEMA and p['status']=='CANDIDATE_NO_LIVE_AUTHORITY' and p['classification']=='des-patrimony-r1','policy schema/status')
+    need(p['profile_report']==PROFILE_REPORT,'exact profile report only')
     need(p['cloc']==CLOC_SPEC and p['public_metrics']==['SOURCE FILES','LOC','DOCS'],'policy tool/metric drift')
     rs=p['scope']
     need(type(rs) is list and 0<len(rs)<=100,'policy scope')
@@ -89,6 +91,8 @@ def classify(repo_id,path):
     name=parts[-1].lower()
     ext=PurePosixPath(name).suffix
     if any(x.lower() in VENDOR for x in parts[:-1]): return 'third_party'
+    if repo_id == PROFILE_REPORT['repository_id'] and path == PROFILE_REPORT['path']:
+        return 'generated_report'
     if path in REPORT_PATHS: return 'generated_report'
     if name in {'sha256sums','sha256sums.txt'} or name.endswith('.log.txt'): return 'machine_evidence'
     if repo_id=='1472046653' and path in DIGEST_STANDALONE: return 'standalone_review_probe'

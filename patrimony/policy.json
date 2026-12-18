@@ -58,6 +58,7 @@
     "sha256": "621592d34f835ef178115a1643f15ebc8e73ec1d47b5484c46376fc15b78f03e"
   },
   "classification": "des-patrimony-r1",
+  "profile_report": {"repository_id": "1432354652", "path": "ABOUT-GARDEN.md"},
   "public_metrics": [
     "SOURCE FILES",
     "LOC",

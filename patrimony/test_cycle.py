@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from patrimony import cycle as c
 from patrimony.checkpoint import prepare
-from patrimony.projection import sha, read
+from patrimony.projection import POLICY, PROVIDER, sha, read
 from patrimony.qualification import exercise
 
 
@@ -29,6 +29,21 @@ class GardenCycle(unittest.TestCase):
                         GITHUB_RUN_ID='123', GITHUB_JOB='patrimony', GITHUB_ACTOR_ID='310602177',
                         GITHUB_EVENT_PATH=str(path), GH_TOKEN='synthetic-reader')
         self.data = json.loads(Path(__file__).with_name('r3-aggregate.json').read_bytes())
+
+        self.data.update(policy_sha256=POLICY, provider_sha256=PROVIDER, evidence_sha256='e'*64)
+
+    def test_old_checkpoint_readable_but_not_new_input(self):
+        from patrimony.checkpoint import select, validate
+        old = json.loads(Path(__file__).with_name('r3-aggregate.json').read_bytes())
+        prior = validate(select(None, old, '2026-12-18T10:00:00Z'))
+        new = select(prior, self.data, '2026-12-18T10:01:00Z')
+        with self.assertRaises(ValueError):
+            select(new, old, '2026-12-18T10:02:00Z')
+        env = self.handoff()
+        for bad in (old, dict(old, provider_sha256=PROVIDER), dict(old, policy_sha256=POLICY)):
+            raw = c.encode(dict(json.loads(env['PATRIMONY_RECEIPT']), observation=bad))
+            with self.assertRaises(ValueError):
+                c.reader(dict(env, PATRIMONY_RECEIPT=raw.decode().strip(), PATRIMONY_PIN=sha(raw))).acquire()
 
     def handoff(self):
         with patch.object(c, 'acquire_aggregate', return_value=self.data) as scan:
