@@ -1,0 +1,37 @@
+name: Patrimony projection qualification (non-live)
+on:
+  push:
+    branches: [echo/mc02-patrimony-integration]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc02-patrimony-integration' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pinned public inputs and qualified CLOC
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=0075c8253e557e985444188056eb96b403b67b0f' > "$RUNNER_TEMP/legacy.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=9f47a9f9501ab21c8c95ffa9a47f66f31158ca64' > "$RUNNER_TEMP/owner-release-seed"
+          echo "c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079  $RUNNER_TEMP/owner-release-seed" | sha256sum -c -
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 https://github.com/AlDanial/cloc/releases/download/v2.12/cloc-2.12.pl -o "$RUNNER_TEMP/cloc.pl"
+          echo "621592d34f835ef178115a1643f15ebc8e73ec1d47b5484c46376fc15b78f03e  $RUNNER_TEMP/cloc.pl" | sha256sum -c -
+          echo "5e34e36442cde11f22cc0fa0dd2a7032966d5dc88921d41394e62cf67cb66196  patrimony/patrimony_provider.py" | sha256sum -c -
+          echo "1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551  patrimony/policy.json" | sha256sum -c -
+      - name: R3 fixtures, projection and MC01 regressions
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/patrimony:${{ github.workspace }}/mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          PATRIMONY_LEGACY="$RUNNER_TEMP/legacy.json" PATRIMONY_TEST_CLOC="$RUNNER_TEMP/cloc.pl" python3 -B -m unittest discover -s patrimony -p 'test_*.py' -v
+          export RECOVERY_SEED_FILE="$RUNNER_TEMP/owner-release-seed"
+          python3 -B -m unittest -v test_mc01_prod_r2 test_mc01_prod_r2_persistent test_recovery_workflow

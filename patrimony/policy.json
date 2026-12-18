@@ -1,0 +1,66 @@
+{
+  "schema": "des-patrimony-policy/1",
+  "status": "CANDIDATE_NO_LIVE_AUTHORITY",
+  "scope": [
+    {
+      "id": "1366402920",
+      "repo": "BeerBelgio/beerbelgio.github.io",
+      "branch": "main"
+    },
+    {
+      "id": "1383674086",
+      "repo": "BeerBelgio/index-html",
+      "branch": "main"
+    },
+    {
+      "id": "1420481523",
+      "repo": null,
+      "branch": "main"
+    },
+    {
+      "id": "1427040556",
+      "repo": "BeerBelgio/b4-m4l",
+      "branch": "main"
+    },
+    {
+      "id": "1432354652",
+      "repo": "BeerBelgio/beerbelgio",
+      "branch": "main"
+    },
+    {
+      "id": "1456893713",
+      "repo": "BeerBelgio/email-signatures",
+      "branch": "main"
+    },
+    {
+      "id": "1471968926",
+      "repo": "BeerBelgio/DataBrag",
+      "branch": "main"
+    },
+    {
+      "id": "1472046653",
+      "repo": "BeerBelgio/DiGEST",
+      "branch": "main"
+    },
+    {
+      "id": "1478953693",
+      "repo": "BeerBelgio/Digital-EcoSystem",
+      "branch": "main"
+    }
+  ],
+  "excluded_repository_ids": [
+    "1494780982"
+  ],
+  "cloc": {
+    "tag": "v2.12",
+    "asset": "cloc-2.12.pl",
+    "version": "2.12",
+    "sha256": "621592d34f835ef178115a1643f15ebc8e73ec1d47b5484c46376fc15b78f03e"
+  },
+  "classification": "des-patrimony-r1",
+  "public_metrics": [
+    "SOURCE FILES",
+    "LOC",
+    "DOCS"
+  ]
+}
