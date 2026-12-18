@@ -39,7 +39,7 @@ def aggregate(a):
 
 def acquire_aggregate(policy_path, cloc_path):
     """Use R3 double acquisition; caller must supply its dedicated read-only reader."""
-    from patrimony_provider import acquire, read_policy, cloc_engine, pin
+    from patrimony.patrimony_provider import acquire, read_policy, cloc_engine, pin
     observation=acquire(read_policy(policy_path,POLICY),POLICY,cloc_engine(cloc_path),private_host=True)
     return aggregate(dict(status=observation['status'], metrics=observation['metrics'],
         detail=observation['detail'], coverage=len(observation['head_vector']),
