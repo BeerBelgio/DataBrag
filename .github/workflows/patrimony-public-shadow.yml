@@ -1,0 +1,43 @@
+name: MC02 Patrimony aggregate-only shadow R3
+on:
+  push:
+    branches: [echo/mc02-patrimony-shadow-r3]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc02-patrimony-shadow-r3' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: patrimony-shadow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pin official CLOC and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          umask 077
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 https://github.com/AlDanial/cloc/releases/download/v2.12/cloc-2.12.pl -o "$RUNNER_TEMP/cloc-2.12.pl"
+          echo "621592d34f835ef178115a1643f15ebc8e73ec1d47b5484c46376fc15b78f03e  $RUNNER_TEMP/cloc-2.12.pl" | sha256sum --check --status
+          echo "1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551  .patrimony-probe/policy.json" | sha256sum --check --status
+      - name: Qualify real CLOC against isolated fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          PATRIMONY_TEST_CLOC="$RUNNER_TEMP/cloc-2.12.pl" python3 -B -m unittest discover -s .patrimony-probe -p 'test_*.py' -v
+      - name: Read nine repository mains twice
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PATRIMONY_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/patrimony-private"
+          trap 'rm -rf "$RUNNER_TEMP/patrimony-private"' EXIT
+          python3 -B .patrimony-probe/patrimony_provider.py --public-aggregate-shadow --policy .patrimony-probe/policy.json --policy-sha256 1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551 --cloc "$RUNNER_TEMP/cloc-2.12.pl" --private-output "$RUNNER_TEMP/patrimony-private/observation.json"
+          # Only qualified aggregate and hashes are printed. No source body, path,
+          # per-repository totals, private head, private artifact, or writer.
