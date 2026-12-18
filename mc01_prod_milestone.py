@@ -14,6 +14,7 @@ from mc01_rb_intents import (MILESTONE_CONFIG, productive_config, auth_checked,
                              native_checked, request_key)
 from mc01_rb_native import NativeConflict
 import mc01_owner_state as owner_state
+from patrimony import checkpoint as census
 from mc01_rb_b2 import no_overlap
 from mc01_recovery import RecoveryCodec, STATE, SNAPSHOT
 from des_snapshot import metric
@@ -82,7 +83,10 @@ def initial(b,bp):
 
 def state_checked(s):
     fields={'schema','boundary','boundary_pin','history','journal','reserved','adopted','projection_at'}
-    require(set(s) in (fields,fields|{owner_state.KEY}) and s['schema']==SCHEMA,'milestone durable state')
+    require(fields <= set(s) <= fields | {owner_state.KEY, census.KEY}
+            and s['schema']==SCHEMA,'milestone durable state')
+    if census.KEY in s:
+        census.validate(s[census.KEY])
     b=boundary_checked(s['boundary'],s['boundary_pin']);utc(s['projection_at'])
     require(type(s['history']) is list and s['history'],'control history required')
     for i,control in enumerate(s['history'],1):
@@ -115,6 +119,8 @@ def state_checked(s):
 
 def preserve_state(old,new):
     state_checked(old);state_checked(new)
+    # Journal, seal and owner operations may never advance or discard a census.
+    require(old.get(census.KEY)==new.get(census.KEY),'unrelated Patrimony mutation')
     require(new['boundary']==old['boundary'] and new['history'][:len(old['history'])]==old['history']
             and utc(new['projection_at'])>=utc(old['projection_at']) and all(new['reserved'][k].get(x)==v for k in old['reserved'] for x,v in old['reserved'][k].items())
             and all(new['adopted'].get(x)==v for x,v in old['adopted'].items()),'durable milestone history lost')
@@ -406,6 +412,8 @@ def intake(event,e,services,notice,tip,files,oh,of):
                 if rs=='QUALIFIED' and any(i['attempt'] and i['resolution'] is None for i in candidate['journal']['intents'].values()):
                     rs=recovery_hold or 'HOLD_PENDING'
         except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException,RecursionError):rs='HOLD'
+    # Trusted service only. The hosted adapter remains unconfigured until cutover.
+    pending_census=census.prepare(old, getattr(services,'patrimony',None), at)
     def finalize(ordinary,state):
         if state is None:return ordinary
         oc,od,_,_=_read_r1(ordinary);s=deepcopy(state)
@@ -421,6 +429,7 @@ def intake(event,e,services,notice,tip,files,oh,of):
                 for cell in cells.values():cell['at']=at
             ordinary={STATE:c.seal(q),SNAPSHOT:ordinary[SNAPSHOT]}
         if old is not None:preserve_state(old,s)
+        pending_census.attach(s)
         return pack(ordinary,s)
     require(storage.head()==tip and output.head()==oh,'refs moved before CAS')
     class Drift(Exception):pass
@@ -441,6 +450,7 @@ def intake(event,e,services,notice,tip,files,oh,of):
                 # baseline on stale source readback or a moving inventory.
                 if lane.last_inventory is not None and (old is None or candidate!=old):require(lane.inventory()==lane.last_inventory,'inventory changed before milestone CAS')
             except (ValueError,TypeError,KeyError,OSError,http.client.HTTPException):keep[1]=False;changed=True
+        if not pending_census.before_push():changed=True
         if changed:raise Drift()
     storage.cas_guard=check_cas
     try:
@@ -455,4 +465,7 @@ def intake(event,e,services,notice,tip,files,oh,of):
     finally:storage.cas_guard=None
     require(storage.current()==(h,out),'state CAS readback')
     h=publish(storage,output,h)
-    return h,cs+' MILESTONES_'+(rs if keep[1] or candidate is None else 'HOLD_CONTROL_DRIFT')
+    status=cs+' MILESTONES_'+(rs if keep[1] or candidate is None else 'HOLD_CONTROL_DRIFT')
+    if pending_census.status:
+        status+=' PATRIMONY_'+pending_census.status
+    return h,status
