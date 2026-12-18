@@ -10,6 +10,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: patrimony-shadow
+    outputs:
+      receipt: ${{ steps.transfer.outputs.receipt }}
+      pin: ${{ steps.transfer.outputs.pin }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -20,6 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "5e34e36442cde11f22cc0fa0dd2a7032966d5dc88921d41394e62cf67cb66196  .patrimony-probe/patrimony_provider.py" | sha256sum --check --status
           umask 077
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 https://github.com/AlDanial/cloc/releases/download/v2.12/cloc-2.12.pl -o "$RUNNER_TEMP/cloc-2.12.pl"
           echo "621592d34f835ef178115a1643f15ebc8e73ec1d47b5484c46376fc15b78f03e  $RUNNER_TEMP/cloc-2.12.pl" | sha256sum --check --status
@@ -38,6 +42,82 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/patrimony-private"
           trap 'rm -rf "$RUNNER_TEMP/patrimony-private"' EXIT
-          python3 -B .patrimony-probe/patrimony_provider.py --public-aggregate-shadow --policy .patrimony-probe/policy.json --policy-sha256 1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551 --cloc "$RUNNER_TEMP/cloc-2.12.pl" --private-output "$RUNNER_TEMP/patrimony-private/observation.json"
-          # Only qualified aggregate and hashes are printed. No source body, path,
-          # per-repository totals, private head, private artifact, or writer.
+          python3 -B .patrimony-probe/patrimony_provider.py --public-aggregate-shadow --policy .patrimony-probe/policy.json --policy-sha256 1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551 --cloc "$RUNNER_TEMP/cloc-2.12.pl" --private-output "$RUNNER_TEMP/patrimony-private/observation.json" > "$RUNNER_TEMP/r3-aggregate.txt"
+      # The private evidence has been removed. The token was scoped to the prior step.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bd52c8c1c933a9cc300445dec5305e9e2aecc5c9
+          path: candidate
+          persist-credentials: false
+      - name: Validate the aggregate and bind it to this run
+        id: transfer
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = bd52c8c1c933a9cc300445dec5305e9e2aecc5c9
+          sha256sum --status -c SHA256SUMS.txt
+          python3 -B -m patrimony.hosted "$RUNNER_TEMP/r3-aggregate.txt"
+
+  integration:
+    needs: qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bd52c8c1c933a9cc300445dec5305e9e2aecc5c9
+          path: candidate
+          persist-credentials: false
+      - name: Verify the provider and fetch pinned public inputs
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = bd52c8c1c933a9cc300445dec5305e9e2aecc5c9
+          sha256sum --status -c SHA256SUMS.txt
+          gh api -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=0075c8253e557e985444188056eb96b403b67b0f' > "$RUNNER_TEMP/legacy.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/checkpoint.json?ref=2c7daaff3496d46446d65b8d7ca102ee0ea18ba9' > "$RUNNER_TEMP/r2-checkpoint.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=9f47a9f9501ab21c8c95ffa9a47f66f31158ca64' > "$RUNNER_TEMP/owner-release-seed"
+          echo "c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079  $RUNNER_TEMP/owner-release-seed" | sha256sum -c -
+      - name: Read through Intake and replay the isolated write
+        working-directory: candidate
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PATRIMONY_RECEIPT: ${{ needs.qualification.outputs.receipt }}
+          PATRIMONY_PIN: ${{ needs.qualification.outputs.pin }}
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$PWD:$PWD/patrimony:$PWD/mc01-i4-kit/tests"
+          export RECOVERY_SEED_FILE="$RUNNER_TEMP/owner-release-seed"
+          export PATRIMONY_CHECKPOINT="$RUNNER_TEMP/r2-checkpoint.json"
+          export PATRIMONY_LEGACY="$RUNNER_TEMP/legacy.json"
+          python3 -B -m patrimony.qualification "$RUNNER_TEMP/review.json"
+          echo "PATRIMONY_REVIEW_PIN=$(sha256sum "$RUNNER_TEMP/review.json" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BeerBelgio/DiGEST
+          ref: 7f83009b89b44da2854f629631e73da39ce4d4fe
+          path: garden
+          persist-credentials: false
+      - name: Prepare the pinned non-live renderer
+        working-directory: garden
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7f83009b89b44da2854f629631e73da39ce4d4fe
+          python3 -m venv "$RUNNER_TEMP/review-venv"
+          "$RUNNER_TEMP/review-venv/bin/python" -m pip install --disable-pip-version-check -r requirements.txt
+          python3 -B development/spathiphyllum/prepare_patrimony_fonts.py
+      - name: Verify eight displays, ten nuclei and identical SVG replay
+        working-directory: garden
+        env:
+          GIT_ALLOW_PROTOCOL: file
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$GITHUB_WORKSPACE/candidate:$GITHUB_WORKSPACE/candidate/patrimony:$PWD/runtime:$PWD"
+          export PATRIMONY_LEGACY="$RUNNER_TEMP/legacy.json"
+          export PATRIMONY_REVIEW_FILE="$RUNNER_TEMP/review.json"
+          export PATRIMONY_AGGREGATE="$GITHUB_WORKSPACE/candidate/patrimony/r3-aggregate.json"
+          "$RUNNER_TEMP/review-venv/bin/python" -B -m unittest -v development.spathiphyllum.test_patrimony_review.PatrimonyReview.test_persisted_display
