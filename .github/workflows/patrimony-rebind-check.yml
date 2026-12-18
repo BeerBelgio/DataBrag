@@ -1,0 +1,58 @@
+name: Patrimony coordinated rebind preflight (read only)
+on:
+  push:
+    branches: [echo/mc02-patrimony-rebind]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  qualify:
+    if: github.repository_id == '1471968926' && github.ref == 'refs/heads/echo/mc02-patrimony-rebind' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the checked-out revision and file manifest
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256sum --status -c SHA256SUMS.txt
+      - name: Pinned public inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=0075c8253e557e985444188056eb96b403b67b0f' > "$RUNNER_TEMP/legacy.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/checkpoint.json?ref=2c7daaff3496d46446d65b8d7ca102ee0ea18ba9' > "$RUNNER_TEMP/r2-checkpoint.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=9f47a9f9501ab21c8c95ffa9a47f66f31158ca64' > "$RUNNER_TEMP/owner-release-seed"
+          echo "c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079  $RUNNER_TEMP/owner-release-seed" | sha256sum -c -
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BeerBelgio/Digital-EcoSystem
+          ref: 97a27d2620bbd2f788b5ebb3044a47e7effed5fb
+          fetch-depth: 0
+          path: .des-review
+          persist-credentials: false
+      - name: Check the DES declaration locally with the base verifier (AG-01 only)
+        run: |
+          set -euo pipefail
+          git -C .des-review show 7e1d5243549ae7629c84690bd4bd46b6e8260c79:scripts/check_attribution.py > "$RUNNER_TEMP/check_attribution.py"
+          python3 -B "$RUNNER_TEMP/check_attribution.py" --repo .des-review --base 7e1d5243549ae7629c84690bd4bd46b6e8260c79 --head 97a27d2620bbd2f788b5ebb3044a47e7effed5fb --number 31 --repository-id 1478953693 --head-repository-id 1478953693 --actor-id 310602177
+      - name: Synthetic controls, drift rejection and persistent history
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/patrimony:${{ github.workspace }}/mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          export RECOVERY_SEED_FILE="$RUNNER_TEMP/owner-release-seed"
+          export PATRIMONY_CHECKPOINT="$RUNNER_TEMP/r2-checkpoint.json"
+          export PATRIMONY_LEGACY="$RUNNER_TEMP/legacy.json"
+          python3 -B -m unittest -v patrimony.test_rebind test_mc01_prod_r2_persistent.Persistent.test_rebind_preserves_milestone_and_commits_history
+      - name: Check public revisions, run pins, receipts, Garden and R2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m patrimony.rebind
