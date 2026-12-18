@@ -476,6 +476,8 @@ def hosted(event,e):
             return git(cwd,*args,data=data)
         class Services:
             def __init__(self):
+                from patrimony.cycle import reader
+                self.patrimony=reader(e)
                 self.storage=Port(GitFiles(work,url,writer_git,STORAGE,(STATE,SNAPSHOT)),guard,remote=True)
                 self.output=Port(GitFiles(work,url,writer_git,OUTPUT,(SNAPSHOT,)),guard,remote=True)
             def run(self):return get_json(runpath,token)
