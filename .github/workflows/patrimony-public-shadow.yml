@@ -33,6 +33,17 @@ jobs:
         run: |
           set -euo pipefail
           PATRIMONY_TEST_CLOC="$RUNNER_TEMP/cloc-2.12.pl" python3 -B -m unittest discover -s .patrimony-probe -p 'test_*.py' -v
+      - name: Record public API availability without credentials
+        run: |
+          python3 -B - <<'PYTHON'
+          import json, urllib.request
+          try:
+              with urllib.request.urlopen('https://api.github.com/rate_limit', timeout=10) as r:
+                  remaining = int(json.load(r)['resources']['core']['remaining'])
+              print('Public API requests remaining', remaining)
+          except Exception:
+              print('Public API capacity unknown')
+          PYTHON
       - name: Read nine repository mains twice
         shell: bash
         env:
@@ -42,7 +53,22 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/patrimony-private"
           trap 'rm -rf "$RUNNER_TEMP/patrimony-private"' EXIT
-          python3 -B .patrimony-probe/patrimony_provider.py --public-aggregate-shadow --policy .patrimony-probe/policy.json --policy-sha256 1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551 --cloc "$RUNNER_TEMP/cloc-2.12.pl" --private-output "$RUNNER_TEMP/patrimony-private/observation.json" > "$RUNNER_TEMP/r3-aggregate.txt"
+          if ! python3 -B .patrimony-probe/patrimony_provider.py --public-aggregate-shadow --policy .patrimony-probe/policy.json --policy-sha256 1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551 --cloc "$RUNNER_TEMP/cloc-2.12.pl" --private-output "$RUNNER_TEMP/patrimony-private/observation.json" > "$RUNNER_TEMP/r3-aggregate.txt"; then
+            # Emit fixed reason categories only. Never copy CLI diagnostics.
+            result="$RUNNER_TEMP/r3-aggregate.txt"
+            if grep -Fqx 'PATRIMONY_SHADOW_REASON HTTPError' "$result"; then
+              echo 'R3_HOLD_PUBLIC_HTTP'
+            elif grep -Fqx 'PATRIMONY_SHADOW_REASON tool returned nonzero: gh' "$result"; then
+              echo 'R3_HOLD_READER_API'
+            elif grep -Fqx 'PATRIMONY_SHADOW_REASON tool returned nonzero: git' "$result"; then
+              echo 'R3_HOLD_GIT'
+            elif grep -Fqx 'PATRIMONY_SHADOW_REASON source vector changed during scan' "$result"; then
+              echo 'R3_HOLD_DRIFT'
+            else
+              echo 'R3_HOLD_PROVIDER'
+            fi
+            exit 1
+          fi
       # The private evidence has been removed. The token was scoped to the prior step.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
