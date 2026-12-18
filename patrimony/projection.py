@@ -8,8 +8,9 @@ SCHEMA = 'databrag-patrimony-projection/1'
 LEGACY = ('RELEASES','COMMITS','MERGES','BUILDS','REVISIONS','TEST SESSIONS','PROJECTS','ACTIVITIES')
 LABELS = ('RELEASES','COMMITS','MERGES','SOURCE FILES','LOC','DOCS','PROJECTS','ACTIVITIES')
 GAUGES = ('SOURCE FILES','LOC','DOCS')
-POLICY = '1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551'
-PROVIDER = '5e34e36442cde11f22cc0fa0dd2a7032966d5dc88921d41394e62cf67cb66196'
+PREVIOUS_PAIR = ('1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551', '5e34e36442cde11f22cc0fa0dd2a7032966d5dc88921d41394e62cf67cb66196')
+POLICY = 'a404d204f92278acee1ac4acf00aad17e0942e7ef4c2b2b9fa017123bcc12375'
+PROVIDER = '41dd082f0cf5008cfb224f1071614006cf06152521dda94e278b5e5109f92f3f'
 
 def need(ok, msg):
     if not ok: raise ValueError(msg)
@@ -26,7 +27,7 @@ def count(x): return type(x) is int and 0 <= x <= 2**53-1
 def aggregate(a):
     fields(a,'status metrics detail coverage evidence_sha256 policy_sha256 provider_sha256 replay')
     need(a['status']=='SHADOW_NO_AUTHORITY' and a['replay']=='MATCH' and type(a['coverage']) is int and a['coverage']==9,'unqualified observation')
-    need(a['policy_sha256']==POLICY and a['provider_sha256']==PROVIDER,'provider/policy drift')
+    need((a['policy_sha256'], a['provider_sha256']) in (PREVIOUS_PAIR, (POLICY, PROVIDER)),'provider/policy drift')
     need(type(a['evidence_sha256']) is str and re.fullmatch('[a-f0-9]{64}',a['evidence_sha256']), 'evidence pin')
     need(type(a['metrics']) is dict and set(a['metrics'])==set(GAUGES) and all(count(v) for v in a['metrics'].values()),'gauge inventory')
     fields(a['detail'],'source documentation')
@@ -36,6 +37,13 @@ def aggregate(a):
     s=a['detail']['source']; d=a['detail']['documentation']
     need(s['loc_unique']<=s['loc_total']<=s['nonblank'] and a['metrics']=={'SOURCE FILES':s['unique_files'],'LOC':s['loc_unique'],'DOCS':d['unique_files']},'aggregate mismatch')
     return deepcopy(a)
+
+def current_aggregate(value):
+    # Old observations are still readable in checkpoints, never new Intake inputs.
+    data = aggregate(value)
+    need((data['policy_sha256'], data['provider_sha256']) == (POLICY, PROVIDER), 'obsolete reader')
+    return data
+
 
 def acquire_aggregate(policy_path, cloc_path):
     """Use R3 double acquisition; caller must supply its dedicated read-only reader."""
@@ -56,7 +64,7 @@ def project(legacy_raw, legacy_pin, observation, *, validator=None):
     metrics={k:deepcopy(legacy['metrics'][k]) for k in LABELS if k not in GAUGES}
     for k in GAUGES:
         metrics[k]=dict(value=a['metrics'][k],mode='FULL',quality='QUALIFIED_SCOPE',
-            baseline=None,delta=None,basis='patrimony-r3/'+POLICY,evidence_sha256=a['evidence_sha256'])
+            baseline=None,delta=None,basis='patrimony-r3/'+a['policy_sha256'],evidence_sha256=a['evidence_sha256'])
     return encode(dict(schema=SCHEMA,publication_authorized=False,credit_delta=0,
         legacy_sha256=legacy_pin,legacy=legacy_raw.decode('utf-8'),observation=a,metrics=metrics))
 

@@ -50,6 +50,24 @@ class Tests(unittest.TestCase):
     def scan(self,heads=None,measure=None):
         return p.scan(self.policy,PIN,heads or self.heads,self.roots,measure or self.measure,fixture=True)
 
+    def test_profile_only_report_stability(self):
+        rid = '1432354652'
+        for other, path in [(rid,'docs/ABOUT-GARDEN.md'),(rid,'about-garden.md'),
+                            ('1478953693','ABOUT-GARDEN.md')]:
+            self.assertEqual(p.classify(other,path),'documentation')
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            policy = dict(self.policy, scope=[{'id':rid}])
+            def update(value):
+                head = commit(root, {'README.md':b'profile', 'ABOUT-GARDEN.md':value})
+                return p.scan(policy,PIN,{rid:head},{rid:root},lambda rows: [],fixture=True)
+            a, b = update(b'first'), update(b'LOC 98,556 and a different length')
+            self.assertNotEqual(a['head_vector'],b['head_vector'])
+            self.assertEqual(a['excluded'][rid]['generated_report'],1)
+            self.assertEqual(a['metrics']['DOCS'],1)
+            for k in ('rows','metrics','detail'):
+                self.assertEqual(a[k],b[k])
+
     def test_exact_census_and_replay(self):
         a=self.scan();b=self.scan()
         self.assertEqual(p.canonical(a),p.canonical(b))

@@ -10,7 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from memory import instant
-from .projection import aggregate, encode, fields, need, project, sha
+from .projection import POLICY, aggregate, encode, fields, need, project, sha
 
 KEY = 'mc02_patrimony'
 SCHEMA = 'databrag-patrimony-checkpoint/1'
@@ -50,6 +50,7 @@ def select(previous, observation, at):
     if previous is not None:
         validate(previous)
         prior = previous['observation']
+        need(prior['policy_sha256'] != POLICY or data['policy_sha256'] == POLICY, 'policy downgrade')
         if data['evidence_sha256'] == prior['evidence_sha256']:
             need(data == prior, 'conflicting evidence replay')
             return deepcopy(previous)

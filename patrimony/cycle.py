@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from .projection import PROVIDER, acquire_aggregate, aggregate, encode, fields, need, sha
+from .projection import PROVIDER, acquire_aggregate, current_aggregate, encode, fields, need, sha
 from .hosted import MAX_AGE
 
 SCHEMA = 'databrag-patrimony-intake/1'
@@ -41,7 +41,7 @@ def collect(e, tool):
     need(sha((ROOT / 'patrimony_provider.py').read_bytes()) == PROVIDER, 'provider pin')
     data = acquire_aggregate(ROOT / 'policy.json', tool)
     return encode(dict(schema=SCHEMA, origin=source, issued=int(time.time()),
-                       observation=aggregate(data)))
+                       observation=current_aggregate(data)))
 
 
 class CycleReader:
@@ -65,7 +65,7 @@ class CycleReader:
              'wrong Intake')
         need(type(doc['issued']) is int and 0 <= self.clock()-doc['issued'] <= MAX_AGE,
              'expired receipt')
-        return aggregate(doc['observation'])
+        return current_aggregate(doc['observation'])
 
     def fresh(self, expected):
         return sha(encode(self.acquire())) == expected
