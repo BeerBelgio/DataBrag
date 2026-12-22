@@ -7,6 +7,6 @@ Primo strato del collector Development Garden, portato dal DES privato storico i
 - `des-repository.mjs`: identità della repo DES **pubblica** (`BeerBelgio/Digital-EcoSystem`, ID 1478953693).
 - `provenance-fingerprint.mjs`, `mixed-project-provenance.mjs`: impronte canoniche e provenienza mista.
 
-Test: `npm test` (Node 24). Richiede `--test-concurrency=1` perché i test condividono una fixture temporanea; l'isolamento è il prossimo miglioramento.
+Test: `npm test` (Node 24). Usare il glob `tests/*.mjs`: la forma con la sola directory non è supportata da `node --test`.
 
 Non ancora portati: orchestrazione `collect-metrics`, attribuzione owner/mandati, shadow, recovery, workflow.
