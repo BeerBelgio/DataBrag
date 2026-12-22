@@ -15,6 +15,44 @@ from recovery_git import GitFiles
 from snapshot_output import git
 
 class Guards(unittest.TestCase):
+    def test_dynamic_budget_headroom_and_hard_stop(self):
+        from mc01_commits_dynamic import CAP
+        from transport import Wire
+        t=x2_trust();calls=[]
+        def exchange(target,headers):
+            calls.append(target)
+            return Wire(200,{'Content-Type':'application/json','X-RateLimit-Limit':'5000',
+                             'X-RateLimit-Remaining':'4500'},b'{}')
+        path='/repos/BeerBelgio/beerbelgio.github.io'
+        self.assertEqual(CAP,512)
+        for limit in (0,-1,CAP+1):
+            with self.assertRaises(ValueError):
+                DynamicRest(t,pin(t),api_version='2022-11-28',exchange=exchange,budget=limit)
+        r=DynamicRest(t,pin(t),api_version='2022-11-28',exchange=exchange)
+        for _ in range(321):r.get(path,{})
+        self.assertEqual(r.requests,321)
+        for _ in range(CAP-321):r.get(path,{})
+        self.assertEqual(r.requests,CAP)
+        with self.assertRaises(ValueError):r.get(path,{})
+        self.assertEqual(len(calls),CAP)
+        low=DynamicRest(t,pin(t),api_version='2022-11-28',exchange=exchange,budget=320)
+        for _ in range(320):low.get(path,{})
+        with self.assertRaises(ValueError):low.get(path,{})
+        self.assertEqual(low.requests,320)
+
+    def test_dynamic_real_quota_floor_is_not_relaxed(self):
+        from transport import Wire
+        t=x2_trust();calls=[]
+        def exchange(target,headers):
+            calls.append(target)
+            return Wire(200,{'Content-Type':'application/json','X-RateLimit-Limit':'5000',
+                             'X-RateLimit-Remaining':'999'},b'{}')
+        r=DynamicRest(t,pin(t),api_version='2022-11-28',exchange=exchange)
+        with self.assertRaises(ValueError):r.get('/repos/BeerBelgio/beerbelgio.github.io',{})
+        self.assertTrue(r.stopped)
+        with self.assertRaises(ValueError):r.get('/repos/BeerBelgio/beerbelgio.github.io',{})
+        self.assertEqual(len(calls),1)
+
     def test_dynamic_paths_are_bound(self):
         t=x2_trust();r='1366402920';b='/repos/BeerBelgio/beerbelgio.github.io';rest=DynamicRest(t,pin(t),api_version='2022-11-28',exchange=lambda *_:None)
         path=b+'/.des/attribution/mandates/pr-19.json'
