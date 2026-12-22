@@ -1,7 +1,7 @@
 name: Patrimony projection qualification (non-live)
 on:
   push:
-    branches: [echo/garden-editorial-alignment, echo/shiny-cleanup-r3-s3-databrag, echo/shiny-s3-commits-budget-fix]
+    branches: [echo/garden-editorial-alignment, echo/shiny-cleanup-r3-s3-databrag, echo/shiny-s3-commits-budget-fix, echo/patrimony-checkpoint-compat-r1]
 permissions:
   contents: read
 jobs:
@@ -103,3 +103,59 @@ jobs:
           export RECOVERY_SEED_FILE="$RUNNER_TEMP/seed.json"
           python3 -B -m unittest -v test_mc01_commits_activation test_mc01_prod_a test_mc01_prod_runtime test_mc01_prod_r2 test_mc01_prod_r2_persistent test_recovery_workflow
           echo "SHINY_S3_COMMITS_BUDGET_FIX_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID credit=0"
+
+  checkpoint-compat:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/patrimony-checkpoint-compat-r1' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact correction scope, manifest and preserved runtime
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = eef69b2746fca421402d0609af3a129dd3c65f87
+          printf '%s\n' patrimony/projection.py patrimony/test_projection_compat.py SHA256SUMS.txt .github/workflows/patrimony-integration-qualification.yml | sort > "$RUNNER_TEMP/expected"
+          git diff --name-only HEAD^ HEAD | sort > "$RUNNER_TEMP/actual"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          sha256sum --strict -c SHA256SUMS.txt
+          echo "def15bec0f676c68db627302d8260332bd6562e029c736709893fe09d1de0898  .github/workflows/recovery-intake.yml" | sha256sum -c -
+          echo "eb2892bb3ff28835f5c154ff035a732979fea496a2039b0f23ca451132875b97  patrimony/patrimony_provider.py" | sha256sum -c -
+          echo "a404d204f92278acee1ac4acf00aad17e0942e7ef4c2b2b9fa017123bcc12375  patrimony/policy.json" | sha256sum -c -
+      - name: Fetch exact public historical and last productive fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          get() { gh api --method GET -H 'Accept: application/vnd.github.raw+json' "$1" > "$2"; }
+          get 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=0075c8253e557e985444188056eb96b403b67b0f' "$RUNNER_TEMP/legacy.json"
+          get 'repos/BeerBelgio/DataBrag/contents/checkpoint.json?ref=2c7daaff3496d46446d65b8d7ca102ee0ea18ba9' "$RUNNER_TEMP/r2-checkpoint.json"
+          get 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=9f47a9f9501ab21c8c95ffa9a47f66f31158ca64' "$RUNNER_TEMP/owner-release-seed"
+          get 'repos/BeerBelgio/DataBrag/contents/checkpoint.json?ref=a801056a41fbe7bcd726357924513a8d516760cd' "$RUNNER_TEMP/live-checkpoint.json"
+          get 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=a801056a41fbe7bcd726357924513a8d516760cd' "$RUNNER_TEMP/live-snapshot.json"
+          get 'repos/BeerBelgio/DiGEST/contents/processed.json?ref=729519d83589724557da47e6ef11db1a4a5bb1a9' "$RUNNER_TEMP/live-receipt.json"
+          echo "c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079  $RUNNER_TEMP/owner-release-seed" | sha256sum -c -
+          echo "65b5f58339ab539946a48db43379eed9bbeee79af4352abce77cac4315dd5101  $RUNNER_TEMP/live-snapshot.json" | sha256sum -c -
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 https://github.com/AlDanial/cloc/releases/download/v2.12/cloc-2.12.pl -o "$RUNNER_TEMP/cloc.pl"
+          echo "621592d34f835ef178115a1643f15ebc8e73ec1d47b5484c46376fc15b78f03e  $RUNNER_TEMP/cloc.pl" | sha256sum -c -
+      - name: Reopen actual persisted state and qualify Patrimony and MC01 regressions
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/patrimony:${{ github.workspace }}/mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          export RECOVERY_SEED_FILE="$RUNNER_TEMP/owner-release-seed"
+          export PATRIMONY_CHECKPOINT="$RUNNER_TEMP/r2-checkpoint.json"
+          export PATRIMONY_LEGACY="$RUNNER_TEMP/legacy.json"
+          export PATRIMONY_TEST_CLOC="$RUNNER_TEMP/cloc.pl"
+          export PATRIMONY_LIVE_CHECKPOINT="$RUNNER_TEMP/live-checkpoint.json"
+          export PATRIMONY_LIVE_SNAPSHOT="$RUNNER_TEMP/live-snapshot.json"
+          export PATRIMONY_LIVE_RECEIPT="$RUNNER_TEMP/live-receipt.json"
+          python3 -B -m unittest -v patrimony.test_projection_compat
+          python3 -B -m unittest discover -s patrimony -p 'test_*.py' -v
+          python3 -B -m unittest -v test_mc01_prod_r2 test_mc01_prod_r2_persistent test_recovery_workflow
+          echo "PATRIMONY_CHECKPOINT_COMPAT_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID credit=0"

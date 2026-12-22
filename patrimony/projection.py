@@ -11,6 +11,9 @@ GAUGES = ('SOURCE FILES','LOC','DOCS')
 PREVIOUS_PAIR = ('1e488dfc83bdb0b3c6c91c51b107114757e0bb537b2df63964ae9e447757f551', '5e34e36442cde11f22cc0fa0dd2a7032966d5dc88921d41394e62cf67cb66196')
 POLICY = 'a404d204f92278acee1ac4acf00aad17e0942e7ef4c2b2b9fa017123bcc12375'
 PROVIDER = 'eb2892bb3ff28835f5c154ff035a732979fea496a2039b0f23ca451132875b97'
+# PR45 changed only the reader implementation. Preserve the exact last live
+# census identity for historical validation, never for a new Intake receipt.
+PRE_RETIREMENT_PAIR = (POLICY, '41dd082f0cf5008cfb224f1071614006cf06152521dda94e278b5e5109f92f3f')
 
 def need(ok, msg):
     if not ok: raise ValueError(msg)
@@ -27,7 +30,7 @@ def count(x): return type(x) is int and 0 <= x <= 2**53-1
 def aggregate(a):
     fields(a,'status metrics detail coverage evidence_sha256 policy_sha256 provider_sha256 replay')
     need(a['status']=='SHADOW_NO_AUTHORITY' and a['replay']=='MATCH' and type(a['coverage']) is int and a['coverage']==9,'unqualified observation')
-    need((a['policy_sha256'], a['provider_sha256']) in (PREVIOUS_PAIR, (POLICY, PROVIDER)),'provider/policy drift')
+    need((a['policy_sha256'], a['provider_sha256']) in (PREVIOUS_PAIR, PRE_RETIREMENT_PAIR, (POLICY, PROVIDER)),'provider/policy drift')
     need(type(a['evidence_sha256']) is str and re.fullmatch('[a-f0-9]{64}',a['evidence_sha256']), 'evidence pin')
     need(type(a['metrics']) is dict and set(a['metrics'])==set(GAUGES) and all(count(v) for v in a['metrics'].values()),'gauge inventory')
     fields(a['detail'],'source documentation')
