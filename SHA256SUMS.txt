@@ -15,7 +15,7 @@ c7bd68313cc2404becca3c5a28c51a524fbd9925a58173143b1113f54b3a54f0  ./.github/work
 1ad2e806e93d4bebfa524347f49a1295490f401cbc78b6b3ecde914441e9881b  ./.github/workflows/mc01-prod-r1-qualification.yml
 8ca58100ce53fd7dd3967eb4bc7a3e655711d6ae88aebf193423675a16120041  ./.github/workflows/mc01-prod-r2-qualification.yml
 54b22bdb01a5d6fc952a9636fd9a72cc3a0ff45f3e2e5585c95a67a3bb818fd6  ./.github/workflows/operational-recovery.yml
-3d5bde4ea3686ded785de9deca62dcde863c27e68254f6af911fcb3e88f6e4a2  ./.github/workflows/patrimony-integration-qualification.yml
+5a64e4d8ceac737abea243e4e064cf972720792d5a8e03b1de49185b6e0ebf2a  ./.github/workflows/patrimony-integration-qualification.yml
 def15bec0f676c68db627302d8260332bd6562e029c736709893fe09d1de0898  ./.github/workflows/recovery-intake.yml
 5b59b4fe1c6b4eb11c20fc35814e832bcc516f98de4750089a5214d595953155  ./.gitignore
 9392954863e291dce8fc41c9e17da849b5c4718044db86e77120de88fdfe171e  ./CHRONICLE.md
@@ -37,7 +37,7 @@ a0b81ceecd1b25b8dd6e4cd0f1483c8699039d5b86fa7f96d65b826e7ecf5ca8  ./MC01-X2-sour
 4c2a70aa3cfc908287d72402eb4d1c29bb03169ccb7e9def3c2ede1c3b142bf1  ./NOTICE.md
 99a6b2139e6de2f903b3d4b18d8935da01fbf465e076fcdb9fe5a579a3911b70  ./OPERATIONAL-RECOVERY.md
 dac9c5ac256c4f8a4cb2ab85bf5c2b7a95d734ea4ce3df91588f668173db7a55  ./PRIVATE-ARCHIVE.md
-ffd8a5c395e156142b21c5e5605673f8097e2cfc525919ca700e27b9a613fa87  ./README.md
+38cb6a14660eb5c60efbce29f9c7e6c1bc5c9b3744d4478080030fe74a58babb  ./README.md
 74141451b082b06abc5666bb8293dee5d75fc0bc98ac3492dc021ff7915941d2  ./REAL-ACQUISITION.md
 70067216bf7a1e191d2100f62fe8f540b6f3d4eb0c29829d0deb4caa2df27902  ./ROADMAP.md
 7b160b6c10a973424615006d589324430d0691b1b9c3233301900f995e7989f2  ./SQLITE-RUNTIME-COMPAT.md
