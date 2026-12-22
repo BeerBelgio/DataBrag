@@ -2,6 +2,7 @@
 // Tutte le dipendenze esterne sono iniettate: nessuna rete, nessun token,
 // nessuna scrittura implicita.
 import {summarizeRepository, assembleMetrics} from './collect-core.mjs';
+import {temporalArtifacts, writeIfChanged} from './temporal-model.mjs';
 
 export const API = 'https://api.github.com';
 
@@ -49,7 +50,7 @@ export async function inspectRepository({transport, api, owner, name, desLocator
 }
 
 export async function runCollector({transport, api = API, owner, names, desLocator,
-  requireRepository, registry, previous, des, asOf, write}) {
+  requireRepository, registry, previous, des, asOf, write, temporal}) {
   if (previous?.active_event_counts?.partial !== 0)
     throw Error('PARTIAL counter nonzero');
   const events = validateRegistry(registry);
@@ -64,10 +65,25 @@ export async function runCollector({transport, api = API, owner, names, desLocat
     written = true;
   }
   const total = (key) => results.reduce((n, x) => n + x[key], 0);
+  let temporalChanged = null;
+  if (temporal) {
+    const artifacts = temporalArtifacts({
+      results, registry,
+      previousLedger: temporal.previousLedger,
+      previousArchive: temporal.previousArchive,
+      root: temporal.root, asOf, metrics: snapshot.metrics,
+    });
+    temporalChanged = {
+      events: writeIfChanged(temporal.paths.events, artifacts.archive),
+      activities: writeIfChanged(temporal.paths.activities, artifacts.ledger),
+      snapshot: writeIfChanged(temporal.paths.snapshot, artifacts.snapshot),
+    };
+  }
   return {
     changed,
     written,
     snapshot,
+    temporalChanged,
     results,
     summary: {
       changed,

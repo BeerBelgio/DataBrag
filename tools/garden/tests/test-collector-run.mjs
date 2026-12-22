@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {pages, validateRegistry, runCollector} from '../collector-run.mjs';
 import {requireRepository} from '../des-repository.mjs';
 
@@ -88,4 +91,31 @@ test('runCollector non riscrive se nulla di significativo cambia', async () => {
     previous: first.snapshot, des, asOf: '2026-12-23', write: () => { writes++; }});
   assert.equal(second.changed, false);
   assert.equal(writes, 1);
+});
+
+
+test('runCollector scrive gli artefatti temporali una volta sola', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'garden-root-'));
+  fs.mkdirSync(path.join(root, 'PROJECTS/fixture'), {recursive: true});
+  fs.writeFileSync(path.join(root, 'PROJECTS/fixture/NEXT-STEPS.md'),
+    '## Azione immediata \u2014 MCX-001 / Prova\n**Stato:** IN_CORSO (2026-12-01)\n');
+  const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'garden-temporal-'));
+  const paths = {events: path.join(tdir, 'events.json'), activities: path.join(tdir, 'activities.json'),
+    snapshot: path.join(tdir, 'snapshot.json')};
+  const temporalRegistry = {events: [
+    {event_id: 'e1', primary_type: 'test_session', project_slug: 'x', evidence_state: 'VERIFIED', occurred_at: '2026-12-01'},
+    {event_id: 'e2', primary_type: 'build_delivered', project_slug: 'bridge', evidence_state: 'VERIFIED', occurred_at: '2026-12-02'},
+    {event_id: 'e3', primary_type: 'build_delivered', project_slug: 'index-html-bridge', evidence_state: 'VERIFIED', occurred_at: '2026-12-03'}]};
+  const transport = makeTransport(routes);
+  const common = {transport, owner: 'BeerBelgio', names, desLocator: 'BeerBelgio/Digital-EcoSystem',
+    requireRepository, registry: temporalRegistry, des: {...des, activities: 1}, asOf: '2026-12-22'};
+  const first = await runCollector({...common, previous,
+    temporal: {root, previousLedger: null, previousArchive: null, paths}});
+  assert.deepEqual(first.temporalChanged, {events: true, activities: true, snapshot: true});
+  for (const f of Object.values(paths)) assert.ok(fs.existsSync(f));
+  const second = await runCollector({...common, previous: first.snapshot,
+    temporal: {root,
+      previousLedger: JSON.parse(fs.readFileSync(paths.activities, 'utf8')),
+      previousArchive: JSON.parse(fs.readFileSync(paths.events, 'utf8')), paths}});
+  assert.deepEqual(second.temporalChanged, {events: false, activities: false, snapshot: false});
 });
