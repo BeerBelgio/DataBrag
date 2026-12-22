@@ -17,6 +17,10 @@ from transport import Rest
 
 WORKFLOW = 'BeerBelgio/DataBrag/.github/workflows/recovery-intake.yml@refs/heads/main'
 SEED_TREE = 'c3cb128b17044eaa07874ea02782e7c0f986bbf0'
+# Separately qualified catalogue reader from the owner-merged DES #37.
+# This pin does not replace the authority's DES head or source registry.
+CATALOG_READER_REF = '129315907a846654a97c7cba8964c34371fb0e07'
+CATALOG_READER_SHA256 = 'b5d00e7f1b4e9dab726cd1448aa63063cb1a151cc04efd58c2f9ae5ac3c6e268'
 
 
 def context(event, env, *, milestone_owner=False):
@@ -59,11 +63,15 @@ def load_catalog(path, expected, git, token):
 
     verify_repository('BeerBelgio/Digital-EcoSystem', token)
     git(path, 'merge-base', '--is-ancestor', expected, 'HEAD')
+    # The accepted catalogue reader must descend from the authority, and
+    # the current diary checkout must contain that exact accepted revision.
+    # No parser or code is imported from a later mutable HEAD.
+    git(path, 'merge-base', '--is-ancestor', expected, CATALOG_READER_REF)
+    git(path, 'merge-base', '--is-ancestor', CATALOG_READER_REF, 'HEAD')
     head = git(path, 'rev-parse', 'HEAD').decode().strip()
     require(git(path, 'status', '--porcelain', '--untracked-files=all') == b'', 'catalog checkout drift')
-    # The parser is the reviewed object at the authority pin. The newer main
-    # supplies only diary data and is never imported as application code.
-    code = git(path, 'show', expected + ':scripts/build_dashboard.py')
+    code = git(path, 'show', CATALOG_READER_REF + ':scripts/build_dashboard.py')
+    require(sha(code) == CATALOG_READER_SHA256, 'catalog reader digest drift')
     module = ModuleType('_trusted_des_dashboard')
     module.__file__ = str(path / 'scripts/build_dashboard.py')
     exec(compile(code, module.__file__, 'exec'), module.__dict__)

@@ -1,7 +1,7 @@
 name: Patrimony projection qualification (non-live)
 on:
   push:
-    branches: [echo/garden-editorial-alignment, echo/shiny-cleanup-r3-s3-databrag, echo/shiny-s3-commits-budget-fix, echo/patrimony-checkpoint-compat-r1]
+    branches: [echo/garden-editorial-alignment, echo/shiny-cleanup-r3-s3-databrag, echo/shiny-s3-commits-budget-fix, echo/patrimony-checkpoint-compat-r1, echo/des-catalog-reader-compat]
 permissions:
   contents: read
 jobs:
@@ -159,3 +159,49 @@ jobs:
           python3 -B -m unittest discover -s patrimony -p 'test_*.py' -v
           python3 -B -m unittest -v test_mc01_prod_r2 test_mc01_prod_r2_persistent test_recovery_workflow
           echo "PATRIMONY_CHECKPOINT_COMPAT_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID credit=0"
+
+
+  catalog-reader-compat:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/des-catalog-reader-compat' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact correction scope and preserved live workflow
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = a2e7639db7ed70ef11e378cc2c6acc77561436d9
+          printf '%s\n' recovery_intake.py test_recovery_catalog_pin.py RELEASE-0.11.0.md SHA256SUMS.txt .github/workflows/patrimony-integration-qualification.yml | sort > "$RUNNER_TEMP/expected"
+          git diff --name-only HEAD^ HEAD | sort > "$RUNNER_TEMP/actual"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          sha256sum --strict -c SHA256SUMS.txt
+          echo "def15bec0f676c68db627302d8260332bd6562e029c736709893fe09d1de0898  .github/workflows/recovery-intake.yml" | sha256sum -c -
+          echo "74831dc017c733224a986e647f162595b4d6f895bd9d4104b4350f99a9b5d860  mc01_commits_dynamic.py" | sha256sum -c -
+      - name: Fetch and verify exact accepted public DES and recovery seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B -c "import os; from recovery_git import verify_repository; verify_repository('BeerBelgio/Digital-EcoSystem',os.environ['GH_TOKEN'])"
+          git init -q "$RUNNER_TEMP/des-catalog"
+          git -C "$RUNNER_TEMP/des-catalog" -c http.followRedirects=false -c fetch.fsckObjects=true fetch --depth=2 --no-tags https://github.com/BeerBelgio/Digital-EcoSystem.git 129315907a846654a97c7cba8964c34371fb0e07
+          git -C "$RUNNER_TEMP/des-catalog" -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/des-catalog" rev-parse HEAD)" = 129315907a846654a97c7cba8964c34371fb0e07
+          echo "b5d00e7f1b4e9dab726cd1448aa63063cb1a151cc04efd58c2f9ae5ac3c6e268  $RUNNER_TEMP/des-catalog/scripts/build_dashboard.py" | sha256sum -c -
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=9f47a9f9501ab21c8c95ffa9a47f66f31158ca64' > "$RUNNER_TEMP/seed.json"
+          echo "c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079  $RUNNER_TEMP/seed.json" | sha256sum -c -
+      - name: Pinned reader, real diaries and isolated runtime regressions
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          export DES_CATALOG_FIXTURE="$RUNNER_TEMP/des-catalog"
+          export RECOVERY_SEED_FILE="$RUNNER_TEMP/seed.json"
+          python3 -B -m unittest -v test_recovery_catalog_pin test_mc01_prod_runtime test_mc01_prod_r2 test_mc01_prod_r2_persistent test_recovery_workflow
+          echo "DES_CATALOG_READER_COMPAT_PASS commit=$GITHUB_SHA run=$GITHUB_RUN_ID credit=0"
