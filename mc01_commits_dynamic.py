@@ -21,7 +21,7 @@ LEGACY=(legacy.POLICY,legacy.PROBE,legacy.PROBE_SCRIPT,legacy.VERIFIER,legacy.DO
 # 320 while qualifying four new source PRs, with healthy remote quota. Keep
 # the per-cycle ceiling finite; Rest still enforces the real quota floor,
 # endpoint allowlist, response bounds and fail-closed exhaustion.
-CAP=512
+CAP=1024
 LOG_CAP=8
 GRAPH_CAP=300
 def marker_path(r):

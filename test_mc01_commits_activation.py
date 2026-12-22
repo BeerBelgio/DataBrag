@@ -24,14 +24,14 @@ class Guards(unittest.TestCase):
             return Wire(200,{'Content-Type':'application/json','X-RateLimit-Limit':'5000',
                              'X-RateLimit-Remaining':'4500'},b'{}')
         path='/repos/BeerBelgio/beerbelgio.github.io'
-        self.assertEqual(CAP,512)
+        self.assertEqual(CAP,1024)
         for limit in (0,-1,CAP+1):
             with self.assertRaises(ValueError):
                 DynamicRest(t,pin(t),api_version='2022-11-28',exchange=exchange,budget=limit)
         r=DynamicRest(t,pin(t),api_version='2022-11-28',exchange=exchange)
-        for _ in range(321):r.get(path,{})
-        self.assertEqual(r.requests,321)
-        for _ in range(CAP-321):r.get(path,{})
+        for _ in range(513):r.get(path,{})
+        self.assertEqual(r.requests,513)
+        for _ in range(CAP-513):r.get(path,{})
         self.assertEqual(r.requests,CAP)
         with self.assertRaises(ValueError):r.get(path,{})
         self.assertEqual(len(calls),CAP)

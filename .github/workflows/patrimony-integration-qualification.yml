@@ -74,15 +74,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Exact operational fix scope and manifest
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 5eae81eb540b47ee79c40d29208ead289775cdd4
+          test "$(git rev-parse HEAD^)" = 23ca001665e6a21b74abc9fa7b4e9887984883e3
+          test "$(git rev-parse HEAD~2)" = 5eae81eb540b47ee79c40d29208ead289775cdd4
           printf '%s\n' mc01_commits_dynamic.py test_mc01_commits_activation.py SHA256SUMS.txt .github/workflows/patrimony-integration-qualification.yml | sort > "$RUNNER_TEMP/expected"
-          git diff --name-only HEAD^ HEAD | sort > "$RUNNER_TEMP/actual"
+          git diff --name-only HEAD~2 HEAD | sort > "$RUNNER_TEMP/actual"
           diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
           sha256sum --strict -c SHA256SUMS.txt
           test "$(sha256sum .github/workflows/recovery-intake.yml | cut -d' ' -f1)" = def15bec0f676c68db627302d8260332bd6562e029c736709893fe09d1de0898
