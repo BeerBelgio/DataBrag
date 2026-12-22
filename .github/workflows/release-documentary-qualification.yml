@@ -1,0 +1,29 @@
+name: Source release documentary qualification
+on:
+  push:
+    branches: ['echo/release-0110-docs']
+permissions:
+  contents: read
+jobs:
+  documentary:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/release-0110-docs' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact documentary scope and manifests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 0bc5e9f44471957cfa51416ff124f4e8054ae2cd
+          printf '%s\n' VERSION README.md RELEASE-0.11.0.md .github/workflows/release-documentary-qualification.yml SHA256SUMS.txt | LC_ALL=C sort > "$RUNNER_TEMP/expected"
+          git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/actual"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          sha256sum --strict -c SHA256SUMS.txt
+          test "$(cat VERSION)" = 0.11.0
+          echo "def15bec0f676c68db627302d8260332bd6562e029c736709893fe09d1de0898  .github/workflows/recovery-intake.yml" | sha256sum -c -
+          python3 -B -m unittest -v test_integrity test_recovery_workflow
