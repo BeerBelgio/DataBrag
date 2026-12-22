@@ -6,6 +6,7 @@ Primo strato del collector Development Garden, portato dal DES privato storico i
 - `temporal-model.mjs`: modello temporale degli eventi, finestra UTC di tre mesi.
 - `des-repository.mjs`: identità della repo DES **pubblica** (`BeerBelgio/Digital-EcoSystem`, ID 1478953693).
 - `provenance-fingerprint.mjs`, `mixed-project-provenance.mjs`: impronte canoniche e provenienza mista.
+- `collect-core.mjs`: nucleo puro del collector (riduzione risposte GitHub, composizione metriche, change detection).
 
 Test: `npm test` (Node 24). Usare il glob `tests/*.mjs`: la forma con la sola directory non è supportata da `node --test`.
 
