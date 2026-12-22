@@ -281,23 +281,16 @@ def main():
     parser.add_argument('--policy-sha256',required=True)
     parser.add_argument('--cloc',required=True,type=Path)
     parser.add_argument('--private-output',required=True,type=Path)
-    parser.add_argument('--public-aggregate-shadow',action='store_true')
     a=parser.parse_args()
     try:
         p=read_policy(a.policy,a.policy_sha256)
         measure=cloc_engine(a.cloc)
-        if a.public_aggregate_shadow:
-            need(os.environ.get('GITHUB_REPOSITORY_ID')=='1471968926' and os.environ.get('GITHUB_REF')=='refs/heads/echo/mc02-patrimony-shadow-r3' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1','public aggregate workflow identity')
-        observation=acquire(p,a.policy_sha256,measure,private_host=a.public_aggregate_shadow)
+        observation=acquire(p,a.policy_sha256,measure)
         write_private(a.private_output,observation)
         print('PATRIMONY_SHADOW_PASS_NO_AUTHORITY')
-        if a.public_aggregate_shadow:
-            print('PATRIMONY_PUBLIC_AGGREGATE '+canonical({'status':observation['status'],'metrics':observation['metrics'],'detail':observation['detail'],'coverage':len(observation['head_vector']),'evidence_sha256':pin(observation),'policy_sha256':a.policy_sha256,'provider_sha256':observation['provider_sha256'],'replay':'MATCH'}).decode().strip())
         return 0
     except Exception as exc:
         # Aggregate-only runner: bounded reason categories, raw API/tool stderr never printed.
-        if a.public_aggregate_shadow:
-            print('PATRIMONY_SHADOW_REASON '+(str(exc) if isinstance(exc,Hold) else type(exc).__name__))
         print('PATRIMONY_SHADOW_HOLD_NO_AUTHORITY')
         return 1
 

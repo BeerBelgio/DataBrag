@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from .projection import PROVIDER, acquire_aggregate, current_aggregate, encode, fields, need, sha
-from .hosted import MAX_AGE
+MAX_AGE = 900  # maximum runner queue and processing delay
 
 SCHEMA = 'databrag-patrimony-intake/1'
 WORKFLOW = 'BeerBelgio/DataBrag/.github/workflows/recovery-intake.yml@refs/heads/main'

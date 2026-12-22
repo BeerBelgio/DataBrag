@@ -1,11 +1,9 @@
 """No production entry point. Run only on a temporary Git storage and output."""
 import json
 import os
-import sys
 from pathlib import Path
 
 from . import checkpoint as cp
-from .hosted import HostedReader
 from .projection import need, sha, read
 
 
@@ -53,14 +51,3 @@ def exercise(reader):
     need(doc['observation'] == record['observation'] and not doc['publication_authorized']
          and doc['credit_delta'] == 0, 'unqualified projection')
     return raw
-
-
-if __name__ == '__main__':
-    try:
-        result = exercise(HostedReader(os.environ))
-        with Path(sys.argv[1]).open('xb') as f:
-            f.write(result)
-        print('PATRIMONY_CAS_REPLAY_PASS projection=' + sha(result))
-        print('PATRIMONY_REVIEW_METRICS ' + json.dumps(json.loads(result)['observation']['metrics'], sort_keys=True))
-    except Exception:
-        raise SystemExit('PATRIMONY_CAS_REVIEW_HOLD') from None
