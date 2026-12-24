@@ -293,6 +293,14 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None, workfl
             if row['run_attempt'] == 1 and (row.get('head_repository') or {}).get('id') == int(source):
                 assessments[sha(encode(item))] = dict(
                     verdict='PARENT', proof=group(source, 'commit', identity), rule='qualified-pages')
+        # Exact owner-reviewed OLD no-credit facts only. Never infer an
+        # exclusion from a missing/failed probe. The full graph and factual
+        # inventory are still verified, and the original fact is retained.
+        dispositions = getattr(workflow, 'merge_exclusions', {}) if domain is not None else {}
+        disposed = native in dispositions
+        if disposed:
+            require(dispositions[native] == {'number': row['number'], 'fact': sha(encode(item))},
+                    'DES historic disposition drift')
         if (domain is not None and native not in domain and
                 native not in boundary['historical']):
             # Still a candidate in the exhaustive set. The all-or-nothing
@@ -300,7 +308,7 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None, workfl
             key = sha(encode(item))
             require(key not in (records or {}).get('decisions', {}), 'MERGES stale base had prior decision')
             print('MERGES review: pre-merge base differs from first parent; PR', row['number'])
-        if (workflow and standing_rules and kind == 'pr' and
+        if (workflow and standing_rules and kind == 'pr' and not disposed and
                 (domain is None or native in domain) and
                 instant(row['merged_at']) >= instant(standing_rules['valid_from']) and
                 (domain is None or instant(row['merged_at']) < instant(standing_rules['expires'])) and
@@ -552,6 +560,16 @@ def prepare(files, seed, a, pin, transport, notice, catalog, at, *, standing=Non
             require(all(by_group.get(key) == value['fact'] for key, value in accepted.items()),
                     'MERGES credited fact drift')
             pending = {fp for fp, r in prospective.items() if r['group'] not in accepted}
+            dispositions = getattr(workflow, 'merge_exclusions', {})
+            if dispositions:
+                require(getattr(workflow, 'merge_boundary_pin', None) == boundary_pin,
+                        'DES historic disposition boundary')
+                observed = {r['native']: fp for fp, r in prospective.items()}
+                require(all(observed.get(n) == x['fact'] and x['fact'] in pending
+                            for n, x in dispositions.items()), 'DES historic disposition incomplete or credited')
+                disposed = {x['fact'] for x in dispositions.values()}
+                require(len(disposed) == len(dispositions), 'DES historic disposition duplicate')
+                pending -= disposed
             qualified = {fp for fp in pending if active and assessments.get(fp, {}).get('verdict') == 'ELIGIBLE'
                          and assessments[fp]['rule'] == 'workflow-merge'
                          and fp in records['decisions'] and 'merge' in records['decisions'][fp]}

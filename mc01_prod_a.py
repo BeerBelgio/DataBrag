@@ -191,6 +191,9 @@ def native_commits(rest,core,ext,custody,b,bp,a,at,exclusions,capture):
     proof=providers(rest,en,capture);origins={};coverage={};ex=deepcopy(exclusions)
     for s in b['scopes']:
         r=s['repository'];v=a['sources'][r];t=trust['sources'][r]
+        if r=='1478953693':
+            from des_producer_transition import check_des_config
+            check_des_config(trust,v)
         require(all(v[k]==t[k] for k in ('policy','verifier','workflow_id')) and (r=='1478953693' or v['caller']==t['caller'] and v['reusable']==t['reusable']),'source workflow drift')
         ad=BoundAdapter(rest,r);g=acquire_graph(ad,s['start'],expected_tip=heads(core)[r]);require(len(g.rows)<=GRAPH_CAP,'graph bound');require_marker_descendants(g)
         ex=transition_partition(g,s,v,ex,core['credits']['COMMITS']);denied={x['sha']:x['proof'] for x in ex.values() if x['repository']==r};q={};e,ep=en[r]

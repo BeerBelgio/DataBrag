@@ -38,12 +38,20 @@ def x2_trust():
         rows[r]=t
     return dict(schema='mc01-commits-producer-pins/1',central_ref=c['central'],sources=rows)
 
+def production_trust():
+    from des_producer_transition import transition, extend_trust
+    return extend_trust(x2_trust(), transition())
+
 class DynamicRest(Rest):
     def __init__(self,trust,trust_pin,**kw):
         t=checked(trust,trust_pin)
-        require(t['schema']=='mc01-commits-producer-pins/1' and set(t['sources'])==set(LOCATORS) and oid(t['central_ref']),'trust scope')
+        new=t['schema']=='mc01-commits-producer-pins/2'
+        require(t['schema'] in ('mc01-commits-producer-pins/1','mc01-commits-producer-pins/2')
+                and set(t)==({'schema','central_ref','sources','des_ref','des_transition'} if new else {'schema','central_ref','sources'})
+                and set(t['sources'])==set(LOCATORS) and oid(t['central_ref'])
+                and (not new or oid(t['des_ref']) and digest(t['des_transition'])),'trust scope')
         for r,v in t['sources'].items():
-            require(set(v)==({'workflow_id','policy','verifier'} if r==DES else {'workflow_id','policy','verifier','caller','reusable'})
+            require(set(v)==(({'workflow_id','policy','verifier','caller','probe','document_ci'} if new else {'workflow_id','policy','verifier'}) if r==DES else {'workflow_id','policy','verifier','caller','reusable'})
                     and type(v['workflow_id']) is int and v['workflow_id']>0 and all(digest(x) for k,x in v.items() if k!='workflow_id'),'producer pin shape')
         require(0<kw.get('budget',CAP)<=CAP,'COMMITS request budget')
         kw.setdefault('budget',CAP);kw.setdefault('max_bytes',8*1024*1024);kw.setdefault('min_remaining',100)
@@ -67,7 +75,8 @@ class DynamicRest(Rest):
         if s.startswith('/contents/'):
             name=s[len('/contents/'):]
             require(set(q)=={'ref'} and oid(q['ref']),'exact content ref')
-            central_ok=r==DES and q['ref']==self.trust['central_ref'] and name in (PROBE,POLICY,REUSABLE,REGISTRY,*LEGACY)
+            central_ok=r==DES and ((q['ref']==self.trust['central_ref'] and name in (PROBE,POLICY,REUSABLE,REGISTRY,*LEGACY))
+                                  or (q['ref']==self.trust.get('des_ref') and name in LEGACY))
             dynamic_ok=False
             if active:
                 _,n,base,head,merge=active
@@ -190,7 +199,14 @@ def providers(rest,enrollments,capture):
     for r,(e,ep) in enrollments.items():
         v=t['sources'][r]
         require(e['policy']==v['policy'] and e['verifier']==v['verifier'],'enrolled producer bytes')
-        if r==DES:result[r]=GitHubProofs(sources,activation,probe,read,pin=ref,read_receipt=capture.read)
+        if r==DES:
+            if t['schema']=='mc01-commits-producer-pins/2':
+                from des_producer_transition import PATHS
+                for name,path in PATHS.items():
+                    require(hashlib.sha256(read(t['des_ref'],path)).hexdigest()==v[name],'DES producer trust bytes')
+                result[r]=GitHubProofs(sources,activation,probe,read,pin=ref,read_receipt=capture.read,
+                                       merge_pin=t['des_ref'])
+            else:result[r]=GitHubProofs(sources,activation,probe,read,pin=ref,read_receipt=capture.read)
         else:
             x=dict(repository=r,authority=e['authority'],boundary=e['boundary'],central_ref=ref,**v)
             result[r]=CrossRepoProofs(x,pin(x),read,capture.read)

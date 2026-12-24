@@ -1,7 +1,7 @@
 name: Patrimony projection qualification (non-live)
 on:
   push:
-    branches: [echo/garden-editorial-alignment, echo/shiny-cleanup-r3-s3-databrag, echo/shiny-s3-commits-budget-fix, echo/patrimony-checkpoint-compat-r1, echo/des-catalog-reader-compat, echo/garden-reconcile-20261224, echo/owner-receipt-provider-rebind]
+    branches: [echo/garden-editorial-alignment, echo/shiny-cleanup-r3-s3-databrag, echo/shiny-s3-commits-budget-fix, echo/patrimony-checkpoint-compat-r1, echo/des-catalog-reader-compat, echo/garden-reconcile-20261224, echo/owner-receipt-provider-rebind, echo/des-producer-transition-20261224]
 permissions:
   contents: read
 jobs:
@@ -284,3 +284,45 @@ jobs:
           export RECOVERY_SEED_FILE="$RUNNER_TEMP/owner-release-seed"
           python3 -B -m unittest -v test_mc01_owner_release test_mc01_owner_state test_mc01_owner_native test_recovery_workflow test_mc01_rb test_mc01_prod_r2_persistent
           echo "OWNER_RECEIPT_REBIND_PASS commit=$GITHUB_SHA credit=0"
+
+
+  des-producer-transition:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/des-producer-transition-20261224' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact candidate, manifest and preserved Intake
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = bde5c41e2b997201df553cc0ed52eaafa68def56
+          sha256sum --strict -c SHA256SUMS.txt
+          echo "def15bec0f676c68db627302d8260332bd6562e029c736709893fe09d1de0898  .github/workflows/recovery-intake.yml" | sha256sum -c -
+      - name: Immutable public test inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          get() {
+            gh api --method GET -H 'Accept: application/vnd.github.raw+json' "repos/BeerBelgio/DataBrag/contents/$1?ref=$2" > "$RUNNER_TEMP/$3"
+            echo "$4  $RUNNER_TEMP/$3" | sha256sum -c -
+          }
+          get snapshots/current.json 9f47a9f9501ab21c8c95ffa9a47f66f31158ca64 seed.json c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079
+          get checkpoint.json 2c7daaff3496d46446d65b8d7ca102ee0ea18ba9 r2.json 8ef0efc08cab144fd4103711c05b9408ad17310af37308ea0f795ef2d6f6a328
+          get snapshots/current.json 0075c8253e557e985444188056eb96b403b67b0f legacy.json f04ec110540309dff93d9f374d72bba109f31cac9fc7118ec66848939a94b45f
+      - name: DES transition and protected-lane regression
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          export RECOVERY_SEED_FILE="$RUNNER_TEMP/seed.json"
+          export PATRIMONY_CHECKPOINT="$RUNNER_TEMP/r2.json"
+          export PATRIMONY_LEGACY="$RUNNER_TEMP/legacy.json"
+          python3 -B -m unittest -v test_des_producer_transition test_mc01_commits_activation test_mc01_prod_a test_mc01_prod_runtime test_recovery_merges_boundary.Domain test_recovery_merges_boundary.BoundaryProjection test_recovery_workflow test_mc01_prod_r2 test_mc01_prod_r2_persistent test_mc01_owner_native test_mc01_owner_state test_mc01_owner_release test_garden_reconciliation patrimony.test_cycle patrimony.test_checkpoint
+          echo "DES_PRODUCER_TRANSITION_PASS commit=$GITHUB_SHA credit=0"
