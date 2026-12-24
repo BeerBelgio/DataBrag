@@ -1,7 +1,7 @@
 name: Patrimony projection qualification (non-live)
 on:
   push:
-    branches: [echo/garden-editorial-alignment, echo/shiny-cleanup-r3-s3-databrag, echo/shiny-s3-commits-budget-fix, echo/patrimony-checkpoint-compat-r1, echo/des-catalog-reader-compat, echo/garden-reconcile-20261224]
+    branches: [echo/garden-editorial-alignment, echo/shiny-cleanup-r3-s3-databrag, echo/shiny-s3-commits-budget-fix, echo/patrimony-checkpoint-compat-r1, echo/des-catalog-reader-compat, echo/garden-reconcile-20261224, echo/owner-receipt-provider-rebind]
 permissions:
   contents: read
 jobs:
@@ -249,3 +249,38 @@ jobs:
           export PATRIMONY_CHECKPOINT="$RUNNER_TEMP/r2.json"
           export PATRIMONY_LEGACY="$RUNNER_TEMP/legacy.json"
           python3 -B -m unittest -v test_garden_reconciliation test_recovery_merges_boundary.Domain test_recovery_merges_boundary.BoundaryProjection test_recovery_workflow test_mc01_prod_runtime test_mc01_prod_r2 test_mc01_prod_r2_persistent patrimony.test_cycle patrimony.test_checkpoint
+
+
+  owner-receipt-provider-rebind:
+    if: github.repository_id == '1471968926' && github.event_name == 'push' && github.ref == 'refs/heads/echo/owner-receipt-provider-rebind' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact candidate, manifest and preserved live workflow
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = f9e7b97b2aecec5ed01d3d750b6b8c5656acc902
+          sha256sum --strict -c SHA256SUMS.txt
+          echo "def15bec0f676c68db627302d8260332bd6562e029c736709893fe09d1de0898  .github/workflows/recovery-intake.yml" | sha256sum -c -
+      - name: Fetch exact historical public test seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --method GET -H 'Accept: application/vnd.github.raw+json' 'repos/BeerBelgio/DataBrag/contents/snapshots/current.json?ref=9f47a9f9501ab21c8c95ffa9a47f66f31158ca64' > "$RUNNER_TEMP/owner-release-seed"
+          echo "c03474f2111219fc9a6cf46559047a09f50aaaf38af7ad8b8638cfa70c5ef079  $RUNNER_TEMP/owner-release-seed" | sha256sum -c -
+      - name: Original owner receipts and technical rebind regressions
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          PYTHONPATH: mc01-i4-kit/tests
+        run: |
+          set -euo pipefail
+          export RECOVERY_SEED_FILE="$RUNNER_TEMP/owner-release-seed"
+          python3 -B -m unittest -v test_mc01_owner_release test_mc01_owner_state test_mc01_owner_native test_recovery_workflow test_mc01_rb test_mc01_prod_r2_persistent
+          echo "OWNER_RECEIPT_REBIND_PASS commit=$GITHUB_SHA credit=0"

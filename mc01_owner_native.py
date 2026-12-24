@@ -10,7 +10,7 @@ from mc01_milestones import REGISTRY
 from mc01_owner_release import LABEL, _unique, verify_original
 from recovery_workflow import reaches
 
-def acquire(adapter, proofs, row, tag, c, start, at):
+def acquire(adapter, proofs, row, tag, c, start, at, historical=()):
     r=c['repository'];target=tag['target']
     require(adapter.repo==r and adapter.name==REGISTRY[r] and native_id(row['id'])
             and oid(target) and utc(start)<utc(row['published_at'])<=utc(at),'native owner scope')
@@ -19,6 +19,16 @@ def acquire(adapter, proofs, row, tag, c, start, at):
         require(g['id']==r and p['full_name']==adapter.name and p['private'] is False
                 and p['archived'] is False and p['default_branch']=='main','native owner repository')
         return g
+    # The caller supplies only configurations from the sealed, contiguous
+    # technical history. All receipt and authority pins except provider must
+    # match the current configuration; do not broaden native run discovery.
+    candidates={c['workflow_sha']:c}
+    for old in historical:
+        provider=old['workflow_sha']
+        require(oid(provider) and provider not in candidates
+                and dict(old,workflow_sha=c['workflow_sha'])==c,
+                'incompatible historical owner provider')
+        candidates[provider]=old
     before=guard();head=adapter.head()
     def readback():
         x=adapter.get(adapter.base+'/releases/'+row['id']).body
@@ -66,8 +76,11 @@ def acquire(adapter, proofs, row, tag, c, start, at):
             uncertain=True;continue
         d=json.loads(raw,object_pairs_hook=_unique)
         if d.get('release')!=row['id']:continue
-        caller=proofs.read_source_blob(adapter,run['head_sha'],c['receipt_caller'])
-        matches.append(verify_original(raw,run,j,row,tag,caller,reusable,c,start,at,reachable=True))
+        provider=d.get('provider')
+        require(type(provider) is str and provider in candidates,'owner receipt provider not admitted')
+        original=candidates[provider]
+        caller=proofs.read_source_blob(adapter,run['head_sha'],original['receipt_caller'])
+        matches.append(verify_original(raw,run,j,row,tag,caller,reusable,original,start,at,reachable=True))
     require(len(matches)<=1,'ambiguous original owner receipts')
     require(adapter.stable(listing)==rows and adapter.head()==head and guard()==before,'owner original scan drift')
     readback()

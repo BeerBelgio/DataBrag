@@ -539,8 +539,8 @@ def hosted(event,e):
                     from mc01_owner_native import acquire
                     from adapters import Adapter
                     grant=read_owner_control(e,get_json)
-                    def original(r,row,tag,c,start,at):
-                        return acquire(Adapter(transport,r,REGISTRY[r],max_pages=20),proofs,row,tag,c,start,at)
+                    def original(r,row,tag,c,start,at,historical):
+                        return acquire(Adapter(transport,r,REGISTRY[r],max_pages=20),proofs,row,tag,c,start,at,historical)
                     owner=OwnerLane(grant,e[OWNER_ENV],lambda:pin(read_owner_control(e,get_json)),original,self.clock)
                 return Lane(bundle,expected,lambda:pin(read_milestone_control(e,get_json)),inventory,proofs,runtime_args(e,self.native()),self.clock,owner=owner)
 

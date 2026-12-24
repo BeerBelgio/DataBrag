@@ -47,6 +47,26 @@ class Native(unittest.TestCase):
     def test_original(self):
         self.assertEqual(self.acquire(),self.f.verify())
         self.assertEqual(raw_event_receipt(self.f.event,self.f.ctx,PROVIDER),self.f.receipt())
+    def test_original_provider_survives_technical_rebind(self):
+        old=deepcopy(self.f.c);current=dict(old,workflow_sha='e'*40)
+        # Receipt and job remain untouched; only the admitted provider changed.
+        self.assertEqual(acquire(self.adapter,self.proofs,self.f.row,self.f.tag,current,START,AT,(old,)),
+                         self.f.verify())
+        with self.assertRaises(ValueError):
+            acquire(self.adapter,self.proofs,self.f.row,self.f.tag,current,START,AT)
+        bad=dict(old,receipt_caller_sha256='0'*64)
+        with self.assertRaises(ValueError):
+            acquire(self.adapter,self.proofs,self.f.row,self.f.tag,current,START,AT,(bad,))
+        self.raw=json.dumps(dict(self.f.receipt(),provider='f'*40))
+        with self.assertRaises(ValueError):
+            acquire(self.adapter,self.proofs,self.f.row,self.f.tag,current,START,AT,(old,))
+    def test_historical_provider_still_requires_original_receipt_and_bytes(self):
+        old=deepcopy(self.f.c);current=dict(old,workflow_sha='e'*40)
+        self.raw=None
+        self.assertIsNone(acquire(self.adapter,self.proofs,self.f.row,self.f.tag,current,START,AT,(old,)))
+        self.raw=json.dumps(self.f.receipt());self.proofs.read_source_blob=lambda *a:b'changed caller'
+        with self.assertRaises(ValueError):
+            acquire(self.adapter,self.proofs,self.f.row,self.f.tag,current,START,AT,(old,))
     def test_pending_missing_failed_and_other_actor(self):
         self.raw=None;self.assertIsNone(self.acquire());self.raw=json.dumps(self.f.receipt())
         self.runs[0]['status']='in_progress';self.assertIsNone(self.acquire())

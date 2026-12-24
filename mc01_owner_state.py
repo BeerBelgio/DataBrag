@@ -136,6 +136,32 @@ def credit_rows(s):
                  'decision':pin([o['grant'],o['milestone'],o['proof_pin']]),'native':k}
     return rows
 
+def technical_history(s,r,at):
+    """Newest-first configs across contiguous, active provider-only rebinds.
+
+    No historic grant is revived: the current owner and milestone grants
+    must remain active, and every intervening control must be a technical
+    successor. Identical configurations are attributed to the newest bundle.
+    """
+    fields={'generation','previous','candidate','configs'}
+    def same(old,new):
+        return (new['generation']==old['generation']+1 and new['previous']==pin(old)
+                and all(old[k]==new[k] for k in old if k not in fields)
+                and all(dict(old['configs'][key],workflow_sha=new['candidate'])==value
+                        for key,value in new['configs'].items()))
+    current=s['history'][-1]
+    require(current['status']=='ENABLED' and utc(current['start'])<=utc(at)<utc(current['expires']),
+            'current milestone enrollment inactive')
+    by_pin={pin(current['configs'][r]):current}
+    successor=current
+    for old in reversed(s['history'][:-1]):
+        if not same(old,successor) or old['status']!='ENABLED' or not utc(old['start'])<=utc(at)<utc(old['expires']):
+            break
+        by_pin.setdefault(pin(old['configs'][r]),old)
+        successor=old
+    return by_pin
+
+
 class OwnerLane:
     def __init__(self,g,gp,reread,proof,clock):
         self.g=control_checked(g,gp);self.gp=gp;self.reread=reread;self.proof=proof;self.clock=clock
@@ -192,12 +218,17 @@ class OwnerLane:
     def collect(self,s,inventory,at):
         self.fresh(at);out=deepcopy(s);pending=self.pending(s,inventory)
         if not active(self.g,at):return out,bool(pending)
-        b=s['history'][-1];unresolved=len(pending)!=len(set(s[KEY]['observed'])-set(s[KEY]['origins']))
+        unresolved=len(pending)!=len(set(s[KEY]['observed'])-set(s[KEY]['origins']))
         for k,(r,row,tag) in sorted(pending.items()):
             if r not in self.g['sources'] or utc(row['published_at'])<=utc(self.g['start']):
                 unresolved=True;continue
-            p=self.proof(r,row,tag,b['configs'][r],self.g['start'],at)
+            candidates=technical_history(s,r,at)
+            current=s['history'][-1]['configs'][r]
+            history=tuple(b['configs'][r] for key,b in candidates.items() if key!=pin(current))
+            p=self.proof(r,row,tag,current,self.g['start'],at,history)
             if p is None:unresolved=True;continue
+            require(p['config_pin'] in candidates,'owner receipt outside admitted technical history')
+            b=candidates[p['config_pin']]
             d=proof_checked(p,b['configs'][r],self.g,at)
             require(d['repository']==r and d['release']==row['id'] and d['tag']==row['tag']
                     and d['target']==tag['target'] and d['prerelease'] is row['prerelease']

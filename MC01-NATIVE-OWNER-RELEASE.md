@@ -101,3 +101,23 @@ Deployment is still HOLD: confirm hosted credentials and eight producer pins,
 reader/consumer rebind, source relay configuration (first DiGEST), exact
 control and zero seal, then a real owner publication. No live mutation or
 production credit is authorized by this branch.
+
+
+## Technical provider rebind — 24 December 2026
+
+A prospective original owner receipt may arrive after an owner-approved
+provider-only technical rebind. Its workflow provider is the one actually
+recorded in the original successful attempt, not the current provider.
+Verify the unmodified receipt against the matching configuration in the
+contiguous, admitted milestone history: all other source and authority
+fields must remain identical, both controls active, and every intervening
+successor technical. A non-technical change, unknown provider, missing log,
+changed proof bytes or ambiguity cannot authorize a credit.
+
+The durable origin retains the exact historical configuration and milestone
+pin; the current milestone and owner controls still gate admission and CAS.
+No new schema, retrospective grant, fabricated receipt or replacement run.
+The source registry, journal, reservations, existing credits, live workflow
+and COMMITS acquisition remain unchanged. The real DES 0.6.0 receipt
+(provider generation 14) is a read-only qualification example; production
+adoption remains separate from candidate testing and owner merge.
