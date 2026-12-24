@@ -5,7 +5,7 @@ from unittest.mock import patch
 from mc01_candidate import OWNER, pin
 from mc01_milestones import REGISTRY, identity, tag_identity
 from mc01_owner_release import LABEL
-from mc01_owner_state import KEY, CONTROL, OwnerLane
+from mc01_owner_state import KEY, CONTROL, OwnerLane, technical_history, validate_state
 from mc01_prod_milestone import Lane, compatibility, pack, preserve_state
 from mc01_recovery import STATE, SNAPSHOT
 import mc01_prod_runtime as rt
@@ -36,7 +36,7 @@ class OwnerIntegration(unittest.TestCase):
         l=self.f.lane()
         l.owner=OwnerLane(self.g,pin(self.g),lambda:self.gp,self.proof,self.f.t.svc.clock)
         return l
-    def proof(self,r,row,tag,c,start,at):
+    def proof(self,r,row,tag,c,start,at,historical=()):
         if not self.available:return None
         d=dict(schema=LABEL,repository=r,release=row['id'],tag=row['tag'],
             target=tag['target'],prerelease=row['prerelease'],published_at=row['published_at'],
@@ -74,6 +74,34 @@ class OwnerIntegration(unittest.TestCase):
         src['releases']=[x for x in src['releases'] if x['id']!=ID];src['tags'].pop(TAG)
         f.step(LATER);self.assertEqual(saved,f.ms()[KEY])
         self.assertEqual(f.state()[1]['metrics']['RELEASES']['value'],23)
+    def test_historical_provider_credit_is_bound_to_retained_generation(self):
+        self.zero();f=self.f;self.publish();self.available=True
+        old=f.ms();prior=old['history'][-1]
+        new=deepcopy(prior);new.update(generation=prior['generation']+1,previous=pin(prior),candidate='9'*40)
+        for c in new['configs'].values():c['workflow_sha']=new['candidate']
+        staged=deepcopy(old);staged['history'].append(new)
+        lane=self.lane().owner;baseline=deepcopy(old[KEY])
+        f.t.svc.at=LATER
+        staged=lane.stage(staged,f.inv,LATER)
+        calls=[]
+        def original(r,row,tag,c,start,at,historical):
+            calls.append((c,historical));self.assertEqual(historical,(prior['configs'][R],))
+            return self.proof(r,row,tag,historical[0],start,at)
+        lane.proof=original
+        out,pending=lane.collect(staged,f.inv,LATER)
+        self.assertFalse(pending);self.assertEqual(len(calls),1)
+        credit=out[KEY]['origins'][identity(R,ID)]
+        self.assertEqual(credit['milestone'],pin(prior))
+        self.assertEqual(credit['proof']['config_pin'],pin(prior['configs'][R]))
+        self.assertEqual(out['history'],staged['history'])
+        self.assertEqual(out[KEY]['history'],baseline['history'])
+        validate_state(out);self.assertEqual(lane.collect(out,f.inv,LATER),(out,False))
+        # A non-technical successor cannot revive another configuration.
+        changed=deepcopy(staged);changed['history'][-1]['armed']=[R]
+        self.assertEqual(list(technical_history(changed,R,LATER)),[pin(new['configs'][R])])
+        lane.proof=lambda r,row,tag,c,start,at,historical:self.proof(r,row,tag,prior['configs'][R],start,at)
+        with self.assertRaises(ValueError):lane.collect(changed,f.inv,LATER)
+        self.assertEqual(changed[KEY]['origins'],{})
     def test_pending_deleted_tag_cannot_be_reused(self):
         self.zero();f=self.f;self.publish();f.step(LATER)
         saved=deepcopy(f.ms()[KEY]['observed'])
