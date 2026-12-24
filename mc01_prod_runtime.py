@@ -12,7 +12,7 @@ from mc01_recovery import RecoveryCodec, STATE, SNAPSHOT, overlay_prepared, orig
 from mc01_prod_a import (read as read_a, pack, initial_control, advance_control, enrollment,
                         legacy_pins, heads, no_credit_rows, native_commits, validate_plan, CK, RK, R_KEY, KEY as AKEY)
 from mc01_prod_releases import ReleaseLane, V2, read_control as read_release_control
-from mc01_commits_dynamic import DynamicRest, Receipts, receipt_matches, x2_trust
+from mc01_commits_dynamic import DynamicRest, Receipts, receipt_matches, x2_trust, production_trust
 from mc01_i4_state import read_i4, advance_archive
 from mc01_prospective import transition_from_checkpoint
 from mc01_release_custody import empty as empty_r
@@ -500,7 +500,7 @@ def hosted(event,e):
                 return Rest([s['locator'] for s in COLLAB_SOURCES.values()],budget=120,api_version='2022-11-28',
                             live=True,token=lambda:token,max_bytes=8*1024*1024,min_remaining=100)
             def native(self):
-                t=x2_trust();return DynamicRest(t,pin(t),api_version='2022-11-28',live=True,token=lambda:token)
+                t=production_trust();return DynamicRest(t,pin(t),api_version='2022-11-28',live=True,token=lambda:token)
             def releases(self,e):
                 from mc01_prod_source import Api, OriginalProofs
                 from mc01_release_transport import ReleaseRest
@@ -555,7 +555,14 @@ def hosted(event,e):
                     except Blocked:return None
                 require(e.get('RECOVERY_WORKFLOW_EVIDENCE')=='yes','workflow evidence required')
                 require(get_json('/repos/BeerBelgio/Digital-EcoSystem/git/ref/heads/main',token)['object']['sha']==self.catalog_head,'catalog drift')
-                return load_seed(work,url,git),tr,cat,GitHubSignatures(token),GitHubProofs(src,act,probe,blob,pin=a['des_head'])
+                from des_producer_transition import transition, source_bytes
+                trans=transition()
+                git(directory,'merge-base','--is-ancestor',trans['reference'],self.catalog_head)
+                source_bytes(blob,trans)
+                require(sha(encode(a['merge_boundary']))==trans['merge_boundary'],'DES transition boundary drift')
+                return load_seed(work,url,git),tr,cat,GitHubSignatures(token),GitHubProofs(
+                    src,act,probe,blob,pin=a['des_head'],merge_pin=trans['reference'],
+                    merge_exclusions=trans['merges_no_credit'],merge_boundary_pin=trans['merge_boundary'])
             def before_save(self,core,standing,full,notice):
                 guard();require(configured(e,e['RECOVERY_AUTHORITY_SHA256'],now())==standing,'standing inactive')
                 for rid in (ALLOWED if full else [notice['source']]):

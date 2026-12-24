@@ -273,12 +273,17 @@ def qualitative_projects(projects, records, sources):
 
 class GitHubProofs:
     """Bounded independent reads. The notice is only a locator."""
-    def __init__(self, sources, activation, probe_id, read_blob, *, pin=None, read_receipt=preserved_receipt):
+    def __init__(self, sources, activation, probe_id, read_blob, *, pin=None, read_receipt=preserved_receipt, merge_pin=None, merge_exclusions=None, merge_boundary_pin=None):
         self.sources = sources
         self.activation = activation
         self.probe_id = probe_id
         self.read_blob = read_blob
         self.pin = pin
+        # Separate DES-only trust from the older central publication and X2
+        # pins. No change to release_run or the historical verifier.
+        self.merge_pin = merge_pin
+        self.merge_exclusions = merge_exclusions or {}
+        self.merge_boundary_pin = merge_boundary_pin
         self.read_receipt = read_receipt
         self._events = {}
 
@@ -360,8 +365,25 @@ class GitHubProofs:
         if len(parents) != 2 or parents[1] != pr['head']['sha']:
             return None
         base, head = parents
-        selected = adapter.get(adapter.base + f'/actions/workflows/{self.probe_id}/runs', per_page=30, page=1).body
-        probes = [r for r in selected['workflow_runs'] if
+        if self.merge_pin and pr['base']['sha'] != base:
+            return None
+        route = adapter.base + f'/actions/workflows/{self.probe_id}/runs'
+        if self.merge_boundary_pin:
+            # Productive ordinary MERGES: stable complete inventory for the
+            # two exact native heads, never "latest 30" across the repository.
+            def runs():
+                result = {}
+                for ref in (head, base):
+                    values, _ = adapter.pages(route, envelope='workflow_runs', head_sha=ref)
+                    require(all(x['head_sha']==ref and x['id'] not in result for x in values),
+                            'DES probe inventory drift')
+                    result.update({x['id']:x for x in values})
+                return [result[k] for k in sorted(result)]
+            selected = adapter.stable(runs)
+        else:
+            # BoundAdapter already supplies the exact inventory for COMMITS.
+            selected = adapter.get(route, per_page=30, page=1).body['workflow_runs']
+        probes = [r for r in selected if
                   r['event'] in ('pull_request_target', 'workflow_dispatch') and
                   r['head_sha'] == (head if r['event'] == 'pull_request_target' else base) and
                   r['run_attempt'] == 1 and r['conclusion'] == 'success' and
@@ -381,15 +403,23 @@ class GitHubProofs:
             if receipt.get('pull_request') != pr['number'] or receipt.get('head') != head:
                 continue
             if cis is None:
-                runs = adapter.get(adapter.base + '/actions/runs', head_sha=head, per_page=30, page=1).body
-                cis = [dict(r, jobs=self.jobs(adapter, r)) for r in runs['workflow_runs'] if
+                route = adapter.base + '/actions/runs'
+                if self.merge_boundary_pin:
+                    runs = adapter.stable(lambda:adapter.pages(route,envelope='workflow_runs',head_sha=head)[0])
+                    require(all(x['head_sha']==head for x in runs),'DES CI inventory drift')
+                else:
+                    runs = adapter.get(route, head_sha=head, per_page=30, page=1).body['workflow_runs']
+                cis = [dict(r, jobs=self.jobs(adapter, r)) for r in runs if
                        r['path'] == DOCUMENT_CI and r['head_sha'] == head and r['run_attempt'] == 1 and
                        r['conclusion'] == 'success' and (r.get('repository') or {}).get('id') == int(DES)]
-            if self.pin and any(self.read_blob(base, path) != self.read_blob(self.pin, path)
-                                for path in (POLICY, PROBE, PROBE_SCRIPT, VERIFIER, DOCUMENT_CI)):
-                return None
-            if self.pin and self.read_blob(head, DOCUMENT_CI) != self.read_blob(self.pin, DOCUMENT_CI):
-                return None
+            trusted = self.merge_pin or self.pin
+            if trusted:
+                for path in (POLICY, PROBE, PROBE_SCRIPT, VERIFIER, DOCUMENT_CI):
+                    raw = self.read_blob(trusted, path)
+                    if raw is None or self.read_blob(base, path) != raw:
+                        return None
+                    if (self.merge_pin or path == DOCUMENT_CI) and self.read_blob(head, path) != raw:
+                        return None
             decision = merge_qualification(pr, commit, receipt, run, jobs[0], cis,
                                            activation=self.activation, main=main, read_blob=self.read_blob,
                                            reaches_main=lambda sha, tip: reaches(adapter, sha, tip))
