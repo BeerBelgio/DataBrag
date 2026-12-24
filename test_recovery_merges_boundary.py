@@ -158,6 +158,21 @@ class BoundaryProjection(unittest.TestCase):
         self.assertEqual(self.cycle(LATER,store=fresh)[0],after)
         self.assertEqual(self.calls,[92])
 
+    def test_parallel_topics_keep_last_good_without_partial_credit(self):
+        self.cycle(AT)
+        self.add()
+        self.peer.des.prs.append(merged(93,93,B,E,F))
+        rows = [commit(C,[B]),commit(D,[B,C]),commit(E,[B]),commit(F,[D,E])]
+        self.peer.des.head = F
+        self.peer.des.commits = list(reversed(rows[2:])) + self.peer.des.commits
+        self.peer.des.compare = (dict(status='ahead',ahead_by=4,total_commits=4,behind_by=0,
+                                      base_commit={'sha':B},merge_base_commit={'sha':B}),rows)
+        after,raw,state = self.cycle(LATER)
+        self.assertEqual(json.loads(raw)['metrics']['MERGES']['value'],119)
+        self.assertEqual(state['credits']['MERGES'],{})
+        self.assertEqual(self.calls,[92])
+        self.assertEqual(self.cycle(LATER)[0],after)
+
     def test_missing_evidence_and_no_route_hold_frozen(self):
         self.add()
         self.proofs = False

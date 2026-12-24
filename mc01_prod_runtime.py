@@ -224,7 +224,14 @@ def project_runtime(files,prepared,at,e,ctl,material,rest,owner_reconcile,releas
                     rs=dict(cu['receipts'],**capture.rows)
                     for o in plan['origins'].values():public_receipt(o,rs)
                     plans['COMMITS']=plan;advanced['exclusions']=ex;pending=advanced;status='HOLD'
-            except (ValueError,TypeError,KeyError,OSError,TimeoutError,RecursionError):status='HOLD'
+            except (ValueError,TypeError,KeyError,OSError,TimeoutError,RecursionError) as exc:
+                status='HOLD'
+                # Static reasons only. Do not copy exception text or remote responses.
+                known={'original AG03 unavailable','current producer bytes','original log budget',
+                       'enrollment receipt binding','transferred or ambiguous branch',
+                       'ambiguous branch object','transport stopped or request budget exhausted'}
+                reason=exc.args[0] if exc.args and type(exc.args[0]) is str else ''
+                print('COMMITS review:',reason if reason in known else 'qualification held')
     release_status=None
     new_journal=j
     if release is not None:
@@ -538,7 +545,7 @@ def hosted(event,e):
                 return Lane(bundle,expected,lambda:pin(read_milestone_control(e,get_json)),inventory,proofs,runtime_args(e,self.native()),self.clock,owner=owner)
 
             def observation(self,a,ap,standing,at):
-                tr=Rest([v[0] for v in DES_REGISTRY_CANDIDATE.values()],budget=180,api_version='2022-11-28',live=True,token=lambda:token,max_bytes=8*1024*1024,min_remaining=100)
+                tr=Rest([v[0] for v in DES_REGISTRY_CANDIDATE.values()],budget=384,api_version='2022-11-28',live=True,token=lambda:token,max_bytes=8*1024*1024,min_remaining=100)
                 directory=Path(e['RECOVERY_DES_DIRECTORY']).resolve();self.catalog_head,cat=load_catalog(directory,a['des_head'],git,token)
                 raw=git(directory,'show',a['des_head']+':SYSTEM/RECOVERY-SOURCES.json');src,act,probe=registry(raw)
                 require({r:(s['locator'],tuple(s['kinds']),s['pages']) for r,s in src.items()}=={r:(loc,ALLOWED[r],PAGES_WORKFLOWS.get(r)) for r,(loc,_) in DES_REGISTRY_CANDIDATE.items()},'registry pin')

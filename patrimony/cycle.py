@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 from pathlib import Path
 
 from .projection import PROVIDER, acquire_aggregate, current_aggregate, encode, fields, need, sha
@@ -28,6 +29,40 @@ def origin(e, job):
     return dict(revision=head, run=e['GITHUB_RUN_ID'])
 
 
+def census(tool):
+    # Only public GETs use urllib. Retry a read-only acquisition from the
+    # beginning once on a transient transport failure, never a dispatch,
+    # grant failure, changed source vector, quota response or invalid receipt.
+    for attempt in range(2):
+        try:
+            return acquire_aggregate(ROOT / 'policy.json', tool)
+        except urllib.error.HTTPError as error:
+            if (attempt or error.code not in (502, 503, 504)
+                    or error.headers is None or 'Retry-After' in error.headers):
+                raise
+        except urllib.error.URLError as error:
+            if attempt or not isinstance(error.reason, (ConnectionResetError, TimeoutError)):
+                raise
+        time.sleep(2)
+
+
+def public_reason(error):
+    # No raw messages, names, private paths, headers or URLs in public logs.
+    if isinstance(error, urllib.error.HTTPError):
+        return {401:'PUBLIC_AUTH', 403:'PUBLIC_FORBIDDEN', 404:'PUBLIC_NOT_FOUND',
+                429:'PUBLIC_RATE_LIMIT', 502:'PUBLIC_GATEWAY', 503:'PUBLIC_UNAVAILABLE',
+                504:'PUBLIC_TIMEOUT'}.get(error.code, 'PUBLIC_HTTP')
+    if isinstance(error, urllib.error.URLError):
+        return 'PUBLIC_TRANSPORT'
+    known = {'tool returned nonzero: gh':'READER_API', 'tool returned nonzero: git':'GIT_READ',
+             'source moved during clone':'SOURCE_MOVED',
+             'source vector changed during scan':'SOURCE_MOVED',
+             'isolated reader only':'READER_CONFIG', 'inactive census':'INACTIVE',
+             'provider pin':'PROVIDER_PIN', 'dispatch identity':'DISPATCH_IDENTITY',
+             'tool not available or timed out':'TOOL_UNAVAILABLE'}
+    return known.get(error.args[0], 'VALIDATION') if error.args and type(error.args[0]) is str else 'VALIDATION'
+
+
 def collect(e, tool):
     from recovery_intake import context
     source = origin(e, 'patrimony')
@@ -39,7 +74,7 @@ def collect(e, tool):
         'GITHUB_TOKEN', 'MC01_CONTROL_READ_TOKEN', 'MC01_RELEASES_SOURCE_READ_TOKEN')),
         'isolated reader only')
     need(sha((ROOT / 'patrimony_provider.py').read_bytes()) == PROVIDER, 'provider pin')
-    data = acquire_aggregate(ROOT / 'policy.json', tool)
+    data = census(tool)
     return encode(dict(schema=SCHEMA, origin=source, issued=int(time.time()),
                        observation=current_aggregate(data)))
 
@@ -87,5 +122,5 @@ if __name__ == '__main__':
         blob = collect(os.environ, Path(sys.argv[1]))
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
             print('receipt=' + blob.decode().strip(), 'pin=' + sha(blob), sep='\n', file=out)
-    except Exception:
-        raise SystemExit('PATRIMONY_ACQUISITION_HELD') from None
+    except Exception as error:
+        raise SystemExit('PATRIMONY_ACQUISITION_HELD / ' + public_reason(error)) from None

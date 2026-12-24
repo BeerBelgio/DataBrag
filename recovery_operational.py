@@ -171,9 +171,40 @@ def merge_domain(adapter, boundary, head, rows):
                         'MERGES transition lineage')
                 seen_bridge.add(merged)
             continue
-        require(merged in new_merges and graph[merged] == [row['base']['sha'], row['head']['sha']],
+        # Separate complete inventory from qualification. A stale base is
+        # observable only for a proved first-parent advance past that base.
+        # It never reaches the eligibility path, even with a cached receipt.
+        declared, tip = row['base']['sha'], row['head']['sha']
+        oid(declared)
+        oid(tip)
+        require(merged in new_merges and len(graph[merged]) == 2 and
+                graph[merged][1] == tip,
                 'MERGES prospective lineage')
         seen_new.add(merged)
+        actual = graph[merged][0]
+        if actual != declared:
+            # A linear topic based on the recorded main, with only other
+            # two-parent integrations intervening. No absent or side base.
+            older = chain[chain.index(merged) + 1:] + [frontier]
+            require(declared in older and all(len(graph[x]) == 2
+                    for x in older[:older.index(declared)]), 'MERGES unrelated base')
+            # No topic object may have already entered through the intervening
+            # main history. Missing or cyclic topic edges are not recoverable.
+            integrated, stack = set(), [actual]
+            while stack:
+                node = stack.pop()
+                if node in integrated or node == declared or node not in graph:
+                    continue
+                integrated.add(node)
+                stack.extend(graph[node])
+            require(tip != declared, 'MERGES empty topic')
+            cursor, visited = tip, set()
+            while cursor != declared:
+                require(cursor in graph and cursor not in chain and cursor not in visited and cursor not in integrated
+                        and len(graph[cursor]) == 1, 'MERGES unproved topic')
+                visited.add(cursor)
+                cursor = graph[cursor][0]
+            continue
         eligible.add(native)
     require(seen_history == set(historical) and seen_new == new_merges and seen_bridge == bridge_merges,
             'MERGES incomplete inventory')
@@ -262,6 +293,13 @@ def github_facts(adapter, kind, frontier, *, rules=None, signatures=None, workfl
             if row['run_attempt'] == 1 and (row.get('head_repository') or {}).get('id') == int(source):
                 assessments[sha(encode(item))] = dict(
                     verdict='PARENT', proof=group(source, 'commit', identity), rule='qualified-pages')
+        if (domain is not None and native not in domain and
+                native not in boundary['historical']):
+            # Still a candidate in the exhaustive set. The all-or-nothing
+            # projection retains its last good value pending explicit review.
+            key = sha(encode(item))
+            require(key not in (records or {}).get('decisions', {}), 'MERGES stale base had prior decision')
+            print('MERGES review: pre-merge base differs from first parent; PR', row['number'])
         if (workflow and standing_rules and kind == 'pr' and
                 (domain is None or native in domain) and
                 instant(row['merged_at']) >= instant(standing_rules['valid_from']) and
