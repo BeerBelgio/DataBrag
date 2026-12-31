@@ -1,0 +1,14 @@
+# Qualification fixture: job skipped is not PASS.
+name: Attribution identity gate skipped fixture
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  identity:
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo never
