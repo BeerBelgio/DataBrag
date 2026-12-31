@@ -1,0 +1,14 @@
+name: Attribution identity gate qualification
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+jobs:
+  identity:
+    uses: BeerBelgio/Digital-EcoSystem/.github/workflows/attribution-identity.yml@04aa3bd32189aedadd0362a048666ef8156558dd
+    with:
+      des_ref: 04aa3bd32189aedadd0362a048666ef8156558dd
