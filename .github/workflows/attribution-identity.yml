@@ -14,6 +14,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   identity:
-    uses: BeerBelgio/Digital-EcoSystem/.github/workflows/attribution-identity.yml@7edbed18bb0812e30e6496aa20d989e888f9af2d
+    uses: BeerBelgio/Digital-EcoSystem/.github/workflows/attribution-identity.yml@0744ea5f599c70ae885809cbce90fbeb5b89d275
     with:
-      des_ref: 7edbed18bb0812e30e6496aa20d989e888f9af2d
+      des_ref: 0744ea5f599c70ae885809cbce90fbeb5b89d275
